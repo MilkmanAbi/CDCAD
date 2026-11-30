@@ -62,7 +62,7 @@ def test_step_from_a_brep_solid_keeps_curved_faces(tmp_path):
 def test_brep_routes_only_supported_chains():
     raw = {"solids": {
         "box": {"op": "box", "size": [10, 10, 10]},
-        "cut": {"op": "cut", "input": "box", "origin": [0, 0, 0], "normal": [0, 0, 1]},
+        "cut": {"op": "cut", "input": "box", "origin": [0, 0, 0], "normal": [0, 0, 1], "cap": False},
         "sphere": {"op": "sphere", "radius": 4},
         "fine": {"op": "fillet", "input": "sphere", "radius": 0.5},
         "round": {"op": "fillet", "input": "box", "radius": 1, "edges": "concave"}}}
@@ -72,15 +72,24 @@ def test_brep_routes_only_supported_chains():
     assert engine.brep_ok("solids", "box")
     assert engine.brep_ok("solids", "fine")
     assert not engine.brep_ok("solids", "cut")      # mesh-only operation
-    assert not engine.brep_ok("solids", "round")    # concave edges use the mesh method
+    assert engine.brep_ok("solids", "round")       # concave edges are selected on the B-rep too
 
 
 @needs_kernel
 def test_engine_uses_the_mesh_for_mesh_only_inputs(tmp_path):
     raw = {"solids": {"box": {"op": "box", "size": [10, 10, 10]},
-                      "part": {"op": "fillet", "input": "box", "radius": 1, "edges": "concave"}}}
+                      "fixed": {"op": "repair", "input": "box"},
+                      "part": {"op": "fillet", "input": "fixed", "radius": 1}}}
     report = run(raw, tmp_path)
     assert report["exports"][0]["is_volume"]
+
+
+@needs_kernel
+def test_concave_fillet_of_a_convex_box_changes_nothing(tmp_path):
+    raw = {"solids": {"box": {"op": "box", "size": [10, 10, 10]},
+                      "part": {"op": "fillet", "input": "box", "radius": 1, "edges": "concave"}}}
+    report = run(raw, tmp_path)
+    assert report["exports"][0]["volume"] == pytest.approx(1000, rel=1e-9)
 
 
 def test_without_the_kernel_everything_uses_meshes(tmp_path, monkeypatch):
@@ -141,3 +150,22 @@ def test_public_api_reports_kernel_status():
     from cdcad.cli import _brep_available
     assert _brep_available() == brep.available()
     assert cad.__version__
+
+
+@needs_kernel
+def test_a_refused_fillet_retries_smaller_and_says_so(tmp_path):
+    raw = {"solids": {"box": {"op": "box", "size": [20, 10, 4]},
+                      "cyl": {"op": "cylinder", "radius": 3, "height": 6},
+                      "u": {"op": "union", "inputs": ["box", "cyl"]},
+                      "part": {"op": "fillet", "input": "u", "radius": 0.5}}}
+    report = run(raw, tmp_path)
+    assert report["exports"][0]["is_volume"]
+    assert any("used 0.25 instead" in note for note in report["notes"])
+
+
+@needs_kernel
+def test_no_notes_when_the_radius_is_accepted(tmp_path):
+    raw = {"solids": {"box": {"op": "box", "size": [20, 10, 4]},
+                      "part": {"op": "fillet", "input": "box", "radius": 0.5}}}
+    report = run(raw, tmp_path)
+    assert "notes" not in report

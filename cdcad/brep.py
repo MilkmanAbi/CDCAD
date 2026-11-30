@@ -40,7 +40,8 @@ class _quiet:
         return False
 
 BREP_PRIMITIVES = ("box", "cylinder", "cone", "sphere", "torus")
-BREP_OPS = BREP_PRIMITIVES + ("extrude", "union", "difference", "intersection", "transform", "fillet", "chamfer")
+BREP_OPS = BREP_PRIMITIVES + ("extrude", "union", "difference", "intersection", "transform", "mirror", "cut",
+                              "fillet", "chamfer")
 
 
 def available():
@@ -153,15 +154,51 @@ def extruded(geom, node):
     return result
 
 
-def transformed(shape, node):
-    from OCP.gp import gp_Trsf, gp_Pnt, gp_Dir, gp_Ax1
+def mirrored(shape, node):
+    """Reflection in the plane through ``origin`` with ``normal``; ``keep`` also fuses the original."""
+    from OCP.gp import gp_Trsf, gp_Ax2, gp_Dir
     from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
-    scale = node.get("scale", [1, 1, 1])
-    if not (scale[0] == scale[1] == scale[2]):
-        raise CADError("B-rep transforms need one uniform scale factor",
-                       hint="use the same value for all three scale components")
-    trsf_scale = gp_Trsf()
-    trsf_scale.SetScale(gp_Pnt(0, 0, 0), float(scale[0]))
+    normal = np.asarray(node.get("normal", [1, 0, 0]), dtype=float)
+    normal = normal/np.linalg.norm(normal)
+    origin = node.get("origin", [0, 0, 0])
+    trsf = gp_Trsf()
+    trsf.SetMirror(gp_Ax2(_pnt(*origin), gp_Dir(*normal.tolist())))
+    reflected = BRepBuilderAPI_Transform(shape, trsf, True).Shape()
+    return _fuse(shape, reflected) if node.get("keep", False) else reflected
+
+
+def cut_by_plane(shape, node):
+    """Keep the side of the plane through ``origin`` that ``normal`` points to (a cap is always closed)."""
+    from OCP.gp import gp_Trsf, gp_Ax3, gp_Dir
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    normal = np.asarray(node["normal"], dtype=float)
+    normal = normal/np.linalg.norm(normal)
+    origin = node["origin"]
+    size = 4*max(extent(shape), 1.0)
+    half_space = BRepPrimAPI_MakeBox(_pnt(-size/2, -size/2, 0), size, size, size).Shape()
+    placement = gp_Trsf()
+    placement.SetTransformation(gp_Ax3(_pnt(*origin), gp_Dir(*normal.tolist())))
+    placement.Invert()
+    half_space = BRepBuilderAPI_Transform(half_space, placement, True).Shape()
+    return _common(shape, half_space)
+
+
+def transformed(shape, node):
+    from OCP.gp import gp_Trsf, gp_Pnt, gp_Dir, gp_Ax1, gp_GTrsf
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform, BRepBuilderAPI_GTransform
+    scale = [float(v) for v in node.get("scale", [1, 1, 1])]
+    if scale[0] == scale[1] == scale[2]:
+        trsf_scale = gp_Trsf()
+        trsf_scale.SetScale(gp_Pnt(0, 0, 0), scale[0])
+        shape = BRepBuilderAPI_Transform(shape, trsf_scale, True).Shape()
+    else:
+        # Different factors per axis give a general affine surface, which OpenCascade's
+        # generalised transform handles (the result has B-spline faces).
+        general = gp_GTrsf()
+        for k, factor in enumerate(scale, start=1):
+            general.SetValue(k, k, factor)
+        shape = BRepBuilderAPI_GTransform(shape, general, True).Shape()
     rx, ry, rz = (math.radians(a) for a in node.get("rotate", [0, 0, 0]))
     trsf_rotation = gp_Trsf()
     # Same convention as the mesh path: euler_matrix(sxyz) applies x, then y, then z.
@@ -173,7 +210,7 @@ def transformed(shape, node):
     from OCP.gp import gp_Vec
     trsf_move = gp_Trsf()
     trsf_move.SetTranslation(gp_Vec(float(tx), float(ty), float(tz)))
-    total = trsf_move.Multiplied(trsf_rotation).Multiplied(trsf_scale)
+    total = trsf_move.Multiplied(trsf_rotation)
     return BRepBuilderAPI_Transform(shape, total, True).Shape()
 
 
@@ -190,17 +227,92 @@ def _unique_edges(shape):
     return edges
 
 
-def edge_operation(shape, size, kind):
-    """Round (fillet) or bevel (chamfer) every edge of a solid by ``size``."""
+def _faces(shape):
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopAbs import TopAbs_FACE
+    from OCP.TopoDS import TopoDS
+    result, explorer = [], TopExp_Explorer(shape, TopAbs_FACE)
+    while explorer.More():
+        result.append(TopoDS.Face(explorer.Current()))
+        explorer.Next()
+    return result
+
+
+def _normal_at(face, point):
+    """Outward unit normal of ``face`` at a point on it (None where undefined)."""
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.BRepLProp import BRepLProp_SLProps
+    from OCP.ShapeAnalysis import ShapeAnalysis_Surface
+    from OCP.TopAbs import TopAbs_REVERSED
+    from OCP.TopLoc import TopLoc_Location
+    location = TopLoc_Location()
+    surface = BRep_Tool.Surface_s(face, location)
+    local = point.Transformed(location.Transformation().Inverted())
+    uv = ShapeAnalysis_Surface(surface).ValueOfUV(local, 1e-7)
+    props = BRepLProp_SLProps(BRepAdaptor_Surface(face), uv.X(), uv.Y(), 1, 1e-9)
+    if not props.IsNormalDefined():
+        return None
+    normal = props.Normal()
+    if face.Orientation() == TopAbs_REVERSED:
+        normal.Reverse()
+    return np.array([normal.X(), normal.Y(), normal.Z()], dtype=float)
+
+
+def edge_convexity(shape, faces, edge, size):
+    """'convex', 'concave' or None (flat, or undecided) for an edge of ``shape``.
+
+    The two faces meeting at the edge are sampled at its midpoint. Stepping from the midpoint
+    along the difference of their outward normals leaves a solid whose edge is convex, and
+    enters one whose edge is concave."""
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    from OCP.BRepClass3d import BRepClass3d_SolidClassifier
+    from OCP.TopAbs import TopAbs_IN, TopAbs_OUT
+    from OCP.gp import gp_Pnt
+    owners = [f for f in faces if any(edge.IsSame(e) for e in _unique_edges(f))]
+    if len(owners) != 2:
+        return None
+    curve = BRepAdaptor_Curve(edge)
+    mid = 0.5*(curve.FirstParameter() + curve.LastParameter())
+    p = curve.Value(mid)
+    origin = np.array([p.X(), p.Y(), p.Z()])
+    n1, n2 = (_normal_at(f, p) for f in owners)
+    if n1 is None or n2 is None:
+        return None
+    difference = n1 - n2
+    if np.linalg.norm(difference) < 1e-6:
+        return None  # flat join: the two faces continue each other
+    step = origin + 1e-3*size*difference/np.linalg.norm(difference)
+    classifier = BRepClass3d_SolidClassifier(shape, gp_Pnt(*step), 1e-7)
+    state = classifier.State()
+    if state == TopAbs_OUT:
+        return "convex"
+    if state == TopAbs_IN:
+        return "concave"
+    return None
+
+
+def selected_edges(shape, which, size):
+    """Edges of ``shape`` whose convexity matches ``which`` ('all', 'convex' or 'concave')."""
+    edges = _unique_edges(shape)
+    if which == "all":
+        return edges
+    faces = _faces(shape)
+    extent = max(size, 1e-6)
+    return [e for e in edges if edge_convexity(shape, faces, e, extent) == which]
+
+
+def _edge_attempt(shape, size, kind, which):
+    """One attempt at rounding or bevelling the selected edges by ``size``."""
     if kind == "fillet":
         from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
         maker = BRepFilletAPI_MakeFillet(shape)
     else:
         from OCP.BRepFilletAPI import BRepFilletAPI_MakeChamfer
         maker = BRepFilletAPI_MakeChamfer(shape)
-    edges = _unique_edges(shape)
+    edges = selected_edges(shape, which, size)
     if not edges:
-        raise CADError(f"The solid has no edges to {kind}")
+        return shape  # nothing of this kind to round, as on the mesh path
     for edge in edges:
         maker.Add(float(size), edge)
     maker.Build()
@@ -211,8 +323,29 @@ def edge_operation(shape, size, kind):
     return maker.Shape()
 
 
-def build(node, children):
-    """The shape of a B-rep solid node. ``children`` are shapes of its inputs, in order."""
+def edge_operation(shape, size, kind, which="all", notes=None):
+    """Round (fillet) or bevel (chamfer) the edges of a solid by ``size``. ``which`` is 'all',
+    'convex' or 'concave': the edges whose solid angle is that kind.
+
+    OpenCascade sometimes refuses a radius that is too large for a narrow face. Then the size is
+    halved, up to three times, and the size used is appended to ``notes``."""
+    failure = None
+    for step in range(4):
+        candidate = size/2**step
+        try:
+            result = _edge_attempt(shape, candidate, kind, which)
+        except CADError as exc:
+            failure = exc
+            continue
+        if step and notes is not None:
+            notes.append(f"{kind} of {size:g} {which} edges was refused by OpenCascade; used {candidate:g} instead")
+        return result
+    raise failure
+
+
+def build(node, children, notes=None):
+    """The shape of a B-rep solid node. ``children`` are shapes of its inputs, in order;
+    ``notes`` collects remarks about what was done differently from the recipe."""
     op = node["op"]
     if op in BREP_PRIMITIVES:
         return primitive(node)
@@ -225,8 +358,13 @@ def build(node, children):
         return result
     if op == "transform":
         return transformed(children[0], node)
+    if op == "mirror":
+        return mirrored(children[0], node)
+    if op == "cut":
+        return cut_by_plane(children[0], node)
     if op in ("fillet", "chamfer"):
-        return edge_operation(children[0], node["radius" if op == "fillet" else "distance"], op)
+        return edge_operation(children[0], node["radius" if op == "fillet" else "distance"], op,
+                              node.get("edges", "all"), notes)
     raise CADError(f"Not a B-rep operation: {op}")
 
 
