@@ -3491,6 +3491,23 @@
       "minItems": 0,
       "description": "[{solid, path, allow_open?}] files to write; .stl, .3mf, .step (or .stp; planar faces), .obj, .ply, .off or .glb"
     },
+    "tessellation": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "deflection": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "angle": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 180
+        }
+      },
+      "description": "{deflection?, angle?}: how exact B-rep solids are meshed for checks, STL and renders. deflection is the largest sag in recipe units (default 0.1% of the largest size); angle is the largest turn between facets in degrees (default: a full turn divided by the solid's segments)"
+    },
     "checks": {
       "type": "array",
       "items": {

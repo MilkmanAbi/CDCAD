@@ -105,8 +105,9 @@ def planar_faces(mesh):
     return result
 
 
-def export_step(mesh, name="part"):
-    """STEP text (bytes) for a closed mesh whose coordinates are millimetres."""
+def export_step(mesh, name="part", description=None):
+    """STEP text (bytes) for a closed mesh whose coordinates are millimetres. ``name`` names the
+    product; ``description`` (the recipe's description) goes in the file header."""
     lines = []
 
     def add(text):
@@ -166,7 +167,7 @@ def export_step(mesh, name="part"):
 
     header = [
         "ISO-10303-21;", "HEADER;",
-        "FILE_DESCRIPTION(('CDCAD faceted solid'),'2;1');",
+        f"FILE_DESCRIPTION(({_string(description or 'CDCAD faceted solid')}),'2;1');",
         f"FILE_NAME({_string(name)},'1970-01-01T00:00:00',(''),(''),'CDCAD {VERSION}','CDCAD','');",
         "FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));", "ENDSEC;", "DATA;",
     ]

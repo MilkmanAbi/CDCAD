@@ -48,6 +48,7 @@ class Engine:
         self.cache_dir = Path(cache_dir).resolve() if cache_dir else None
         self.keys, self.file_hashes = {}, {}
         self.shapes, self.brep_flags, self.notes = {}, {}, []
+        self.tessellation = recipe.get("tessellation", {})
         validate_graph(recipe)
 
     @property
@@ -90,7 +91,10 @@ class Engine:
                     shape = self.shape(kind, name)
                     # A segments count sets the facet angle, as in the mesh path (full turn / segments).
                     angle = 2*math.pi/node["segments"] if node.get("segments") else 0.1
-                    value = brep.tessellate(shape, brep.extent(shape), angle)
+                    if "angle" in self.tessellation:
+                        angle = math.radians(self.tessellation["angle"])
+                    value = brep.tessellate(shape, brep.extent(shape), angle,
+                                            self.tessellation.get("deflection"))
                 else:
                     value = self.profile(node) if kind == "profiles" else self.solid(node)
                 if cache_file:
@@ -173,7 +177,8 @@ class Engine:
             normalized["profile"] = self.node_key("profiles", node["profile"])
         if "sections" in node:
             normalized["sections"] = [{**s, "profile": self.node_key("profiles", s["profile"])} for s in node["sections"]]
-        content = {"kind": kind, "node": normalized, "units": self.unit, "runtime": self.cache_salt}
+        content = {"kind": kind, "node": normalized, "units": self.unit, "runtime": self.cache_salt,
+                   "tessellation": self.tessellation}
         if "path" in node:
             path = self.source(node["path"])
             if not path.is_file():
