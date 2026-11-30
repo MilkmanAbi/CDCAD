@@ -43,13 +43,23 @@ BREP_PRIMITIVES = ("box", "cylinder", "cone", "sphere", "torus")
 BREP_OPS = BREP_PRIMITIVES + ("extrude", "union", "difference", "intersection", "transform", "fillet", "chamfer")
 
 
+_silenced = False
+
+
 def available():
-    """True when the OpenCascade bindings can be imported."""
+    """True when the OpenCascade bindings can be imported. The first time it is true, OpenCascade's
+    default message printers are removed: they write progress lines (such as "Write Done") to the
+    process's standard output, which must carry only the command's JSON result."""
+    global _silenced
     try:
         import OCP.BRepPrimAPI  # noqa: F401
-        return True
     except ImportError:
         return False
+    if not _silenced:
+        from OCP.Message import Message
+        Message.DefaultMessenger_s().Printers().Clear()
+        _silenced = True
+    return True
 
 
 def _require():
