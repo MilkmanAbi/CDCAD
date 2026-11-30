@@ -47,7 +47,7 @@ class Engine:
         self.unit = recipe.get("units", "mm")
         self.cache_dir = Path(cache_dir).resolve() if cache_dir else None
         self.keys, self.file_hashes = {}, {}
-        self.shapes, self.brep_flags = {}, {}
+        self.shapes, self.brep_flags, self.notes = {}, {}, []
         validate_graph(recipe)
 
     @property
@@ -153,7 +153,7 @@ class Engine:
             children = []
         else:
             children = [self.shape(kind, node["input"])]
-        result = brep.build(node, children)
+        result = brep.build(node, children, self.notes)
         self.shapes[(kind, name)] = result
         return result
 
