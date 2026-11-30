@@ -376,12 +376,10 @@ op("solids", "fillet", "Round the edges of any solid with a ball of `radius`: co
    ex(solids={"a": {"op": "box", "size": [30, 20, 8]}, "b": {"op": "cylinder", "radius": 5, "height": 20},
               "c": {"op": "transform", "input": "b", "translate": [0, 0, 8]}, "u": {"op": "union", "inputs": ["a", "c"]},
               "part": {"op": "fillet", "input": "u", "radius": 1.5, "segments": 8, "edges": "concave"}}),
-   notes="With the B-rep kernel (pip install cdcad[brep]) and edges all, a solid made of primitives, extrusions, "
-         "booleans, uniform scale/rotate/translate is filleted exactly, on its real edges, in milliseconds, and its "
-         "STEP export keeps true curved faces. OpenCascade can refuse a fillet where a face is too narrow for the "
-         "radius (its error suggests a smaller size). Otherwise the fillet is made by morphology on the mesh: any "
-         "closed solid, facets as fine as `segments`; a convex solid rounds all edges, and a non-convex one uses edges "
-         "concave, since its convex edges are too slow that way.", group="modify")
+   notes="With the B-rep kernel (pip install cdcad[brep]) the edges are rounded exactly on their real faces, in "
+         "milliseconds, when the solid is built from primitives, extrusions, booleans, mirror, cut and transforms. "
+         "OpenCascade can refuse a radius where a face is too narrow; the build then retries smaller and says so. "
+         "Other solids use morphology on the mesh: facets as fine as `segments`.", group="modify")
 op("solids", "chamfer", "Bevel the edges of any solid. Edges parallel to an axis get a 45-degree bevel whose legs are "
    "`distance`; other edges get a bevel of similar size.",
    {"input": (REF, "Solid name"), "distance": (POS, "Bevel size")},

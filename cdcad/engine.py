@@ -129,11 +129,11 @@ class Engine:
             ok = not node.get("twist") and node.get("scale", 1) == 1 and not node.get("top")                 and not node.get("bottom")
         elif op in ("union", "difference", "intersection"):
             ok = all(self.brep_ok("solids", ref) for ref in node["inputs"])
-        elif op == "transform":
-            scale = node.get("scale", [1, 1, 1])
-            ok = "matrix" not in node and scale[0] == scale[1] == scale[2]                 and self.brep_ok("solids", node["input"])
-        elif op in ("fillet", "chamfer"):
-            ok = node.get("edges", "all") == "all" and self.brep_ok("solids", node["input"])
+        elif op in ("transform", "mirror", "fillet", "chamfer"):
+            ok = "matrix" not in node and self.brep_ok("solids", node["input"])
+        elif op == "cut":
+            # A cut always closes its cap on the B-rep path; an open cut stays on meshes.
+            ok = node.get("cap", True) and self.brep_ok("solids", node["input"])
         else:
             ok = False
         self.brep_flags[key] = ok
