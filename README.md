@@ -122,7 +122,7 @@ python -m pip install "cdcad[brep]"
 }
 ```
 
-If OpenCascade refuses a radius where a face is too narrow, the build halves it and says so in the report's `notes`. Without the extra, the same recipe still builds, on meshes.
+If OpenCascade refuses a radius where a face is too narrow, the build halves it and says so in the report's `notes`. Without the extra, this recipe does not build: the mesh path cannot close a concave fillet on a joined solid, so it fails with a message that says the STL is not solid.
 
 ## A local page
 

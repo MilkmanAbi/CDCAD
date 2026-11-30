@@ -19,6 +19,17 @@ import trimesh
 
 from ._common import CADError
 
+def _flush_c_streams():
+    """Flush the C library's stdio buffers, which is where OpenCascade's C++ streams write."""
+    import ctypes
+    import sys
+    try:
+        library = ctypes.CDLL("msvcrt") if sys.platform == "win32" else ctypes.CDLL(None)
+        library.fflush(None)
+    except (OSError, AttributeError):
+        pass
+
+
 class _quiet:
     """Silence OpenCascade's own console messages: they are written to the process's
     standard output, which must carry only the command's JSON result."""
@@ -34,6 +45,7 @@ class _quiet:
     def __exit__(self, *exc):
         import sys
         sys.stdout.flush()
+        _flush_c_streams()  # C++ output buffered during the block must go to the null device
         os.dup2(self.saved, 1)
         os.close(self.saved)
         os.close(self.null)
@@ -44,13 +56,23 @@ BREP_OPS = BREP_PRIMITIVES + ("extrude", "union", "difference", "intersection", 
                               "fillet", "chamfer")
 
 
+_silenced = False
+
+
 def available():
-    """True when the OpenCascade bindings can be imported."""
+    """True when the OpenCascade bindings can be imported. The first time it is true, OpenCascade's
+    default message printers are removed: they write progress lines (such as "Write Done") to the
+    process's standard output, which must carry only the command's JSON result."""
+    global _silenced
     try:
         import OCP.BRepPrimAPI  # noqa: F401
-        return True
     except ImportError:
         return False
+    if not _silenced:
+        from OCP.Message import Message
+        Message.DefaultMessenger_s().Printers().Clear()
+        _silenced = True
+    return True
 
 
 def _require():
