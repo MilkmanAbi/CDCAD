@@ -1,4 +1,4 @@
-# Unreleased
+# 0.6.0
 
 New:
 
@@ -11,7 +11,19 @@ New:
 - `sweep` takes `smooth`, which runs the profile along a spline through the path points.
 - `smooth` solid: a smooth, subdivided surface (Manifold's smooth constructor). Edges sharper than `sharp_angle` stay creased; a faceted sphere becomes a sphere.
 - `REFERENCE.md` tables and `recipe.schema.json` list the new operations.
+- `fillet` and `chamfer` select `edges: convex` or `edges: concave` on the B-rep kernel, by the normals of the two faces at each edge. `mirror`, `cut` (capped half-space) and non-uniform `transform` scale are exact on the kernel too.
+- A refused fillet or chamfer retries at half size, up to three times, and the build report's `notes` say which size was used.
+- Recipe `tessellation: {deflection, angle}` sets how exact solids are meshed for checks, STL and renders. It is part of the cache key.
+- Mesh-path STEP files name the product after the solid and carry the recipe description in their header.
+- CI runs every platform twice: with `pip install ".[test]"` (the mesh path, as a plain install gets it) and with `".[test,brep]"` (the B-rep tests run; cadquery-ocp has wheels on every CI platform). Python 3.14 joins 3.11 and 3.13, pip is upgraded first, and the actions are on their Node 24 releases.
+- Pillow 13 is allowed (`Pillow>=11,<14`).
+- README: fillets, splines, exact solids and a tested example. The scope section now describes what the kernel covers.
 - Hybrid B-rep kernel (optional, `pip install cdcad[brep]`, OpenCascade via cadquery-ocp): primitives, extrusions of plain profiles, booleans, uniform scale/rotate/translate, and all-edge fillets and chamfers are built as exact B-rep solids. Their STEP export keeps true curved faces, and fillets take milliseconds. Tessellation sets the mesh that checks, STL and renders use. Solids that need mesh-only operations, and concave/convex edge selection, stay on the mesh path, which also runs when the kernel is absent. `capabilities` reports `brep_kernel`.
+
+Fixed:
+
+- A `fillet` or `chamfer` on the mesh path could write an STL or 3MF that was not solid: the Minkowski morphology left edges around 1e-11 mm long, which collapse when the file rounds coordinates. They are now merged before export. The README's exact-solids example now builds without the kernel, as it says.
+- `manifold3d>=3.4`: solid fillets and chamfers use its Minkowski operations, which 3.4 added. With 3.0 to 3.3 already installed, they failed with an AttributeError.
 
 # 0.5.0
 

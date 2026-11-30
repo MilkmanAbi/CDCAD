@@ -390,10 +390,11 @@ def build(node, children, notes=None):
     raise CADError(f"Not a B-rep operation: {op}")
 
 
-def tessellate(shape, extent, angle=0.1):
-    """Triangle mesh of a shape, with coordinates in its own units. ``extent`` is the largest
-    size of the shape, used to pick the tessellation tolerance; ``angle`` (radians) is the
-    largest turn allowed between neighbouring facets on curved faces."""
+def tessellate(shape, extent, angle=0.1, deflection=None):
+    """Triangle mesh of a shape, with coordinates in its own units. ``deflection`` is the largest
+    sag between a facet and the true surface; by default it is 0.1% of ``extent``, the largest
+    size of the shape. ``angle`` (radians) is the largest turn allowed between neighbouring
+    facets on curved faces."""
     _require()
     from OCP.BRepMesh import BRepMesh_IncrementalMesh
     from OCP.BRep import BRep_Tool
@@ -401,7 +402,8 @@ def tessellate(shape, extent, angle=0.1):
     from OCP.TopAbs import TopAbs_FACE, TopAbs_REVERSED
     from OCP.TopoDS import TopoDS
     from OCP.TopLoc import TopLoc_Location
-    deflection = max(extent, 1e-6)*1e-3
+    if deflection is None:
+        deflection = max(extent, 1e-6)*1e-3
     with _quiet():
         BRepMesh_IncrementalMesh(shape, deflection, False, angle, True)
     vertices, faces, offset = [], [], 0

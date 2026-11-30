@@ -25,7 +25,7 @@ I built it to kinda just accelerate making STLs for school projects. That's it. 
 
 ## What it isn't
 
-It isn't a CAD system and doesn't try to compete with one. If you want parametric CAD in Python, look at CadQuery or build123d. CDCAD has no sketch constraints, no STEP or BREP, no GUI, and no fillets or chamfers on solids. It works on triangle meshes, and a curve is a polygon with as many sides as you ask for.
+It isn't a CAD system and doesn't try to compete with one. If you want parametric CAD in Python, look at CadQuery or build123d. CDCAD has no sketch constraints, no feature tree, no GUI, and it can't read STEP or B-rep files. It has fillets and chamfers, on profiles and on solids, and an optional exact kernel for the solids a recipe builds from primitives. Everything else works on triangle meshes, where a curve is a polygon with as many sides as you ask for. It writes STEP so that a result can be opened in another CAD program, not to edit geometry here.
 
 It doesn't design anything for you either. There's no machine learning in it, no network access and no "describe what you want" mode. It does what the recipe says.
 
@@ -95,6 +95,35 @@ These need no Python, just a recipe:
 - `sweep` runs a profile along a 3D path or a parametric curve, for springs, threads, pipes and knots. `examples/spring.json` and `examples/torus-knot.json` use it.
 - `extrude` can `twist` and `scale` as it rises (`examples/twisted-vase.json`), and `text` makes labels from a bundled font (`examples/nameplate.json`).
 
+## Fillets, chamfers and exact solids
+
+Fillets and chamfers work on profiles (`fillet`, `chamfer`) and on solids (`fillet`, `chamfer` with `edges`: `all`, `convex` or `concave`). A concave fillet fills the seam where two parts meet, which is what turns a union into one piece. Splines (`spline`), smooth lofts and smooth sweeps curve through their points. `smooth` turns a faceted solid into a curved one.
+
+With the optional OpenCascade kernel, solids built from primitives, plain extrusions, booleans, mirror, cut and transforms are exact. Their fillets sit on the real edges, and their STEP files keep the true curved faces:
+
+```sh
+python -m pip install "cdcad[brep]"
+```
+
+```json
+{
+  "version": 1,
+  "description": "A block with a pin through its top, rounded where they meet",
+  "params": {"w": 30, "d": 20, "h": 8, "pin": 5, "round": 1},
+  "solids": {
+    "block": {"op": "box", "size": ["=w", "=d", "=h"]},
+    "pin": {"op": "cylinder", "radius": "=pin", "height": 10},
+    "raised": {"op": "transform", "input": "pin", "translate": [0, 0, 2]},
+    "body": {"op": "union", "inputs": ["block", "raised"]},
+    "part": {"op": "fillet", "input": "body", "radius": "=round", "edges": "concave"}
+  },
+  "exports": [{"solid": "part", "path": "bracket.step"}, {"solid": "part", "path": "bracket.stl"}],
+  "checks": [{"solid": "part", "is_volume": true, "size_z": {"approx": 11, "abs": 0.01}}]
+}
+```
+
+If OpenCascade refuses a radius where a face is too narrow, the build halves it and says so in the report's `notes`. Without the extra, the same recipe still builds, on meshes.
+
 ## From Python
 
 `examples/vase.py` samples a radius formula every 1.5 mm and revolves the outline. `examples/ripple.py` saves a numpy height map and turns it into a relief. `examples/design-sweep.py` builds one plate at three thicknesses and checks each volume against the formula. The recipe builder writes the same JSON recipes with less typing:
@@ -151,7 +180,8 @@ For assistants, `cdcad guide` prints a one-page manual, and the loop that works 
 - `implicit` meshes on a grid, so features smaller than its `resolution` disappear.
 - STL has no units, so everything is written in millimetres. 3MF records millimetres. `--units` only changes how you enter dimensions.
 - DXF input handles lines, arcs, circles, ellipses, splines and polylines in the XY plane. Open or dangling contours are rejected rather than repaired.
-- The tests run in CI on Linux, macOS (Intel and Apple Silicon) and Windows, with Python 3.11 and 3.13. [TEST_RESULTS.md](https://github.com/MilkmanAbi/CDCAD/blob/main/TEST_RESULTS.md) has the notes from local runs.
+- The exact kernel is optional (`pip install cdcad[brep]`). It covers primitives, extrusions of plain profiles, booleans, mirror, cut, transforms, and fillets and chamfers. Any other solid is a mesh, and its fillets are morphed facets, not exact faces.
+- The tests run in CI on Linux, macOS (Intel and Apple Silicon) and Windows, with Python 3.11, 3.13 and 3.14, both with and without the optional kernel. [TEST_RESULTS.md](https://github.com/MilkmanAbi/CDCAD/blob/main/TEST_RESULTS.md) has the notes from local runs.
 - A valid mesh isn't a good print. The checks are about the mesh, not about any printer.
 
 ## More
