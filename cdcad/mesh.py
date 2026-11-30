@@ -425,7 +425,7 @@ def mesh_report(mesh, density=None):
     return report
 
 
-def export_bytes(mesh, path, allow_open=False):
+def export_bytes(mesh, path, allow_open=False, name=None, description=None):
     valid_mesh(mesh, solid=not allow_open)
     suffix = Path(path).suffix.lower()
     if suffix[1:] not in EXPORT_FORMATS:
@@ -434,7 +434,7 @@ def export_bytes(mesh, path, allow_open=False):
         data = export_3mf(mesh)
     elif suffix in (".step", ".stp"):
         from .step import export_step
-        data = export_step(mesh, Path(path).stem or "part")
+        data = export_step(mesh, name or Path(path).stem or "part", description)
     else:
         data = mesh.export(file_type=suffix[1:])
         data = data.encode() if isinstance(data, str) else data

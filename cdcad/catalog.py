@@ -471,6 +471,9 @@ RECIPE_FIELDS = {
     "profiles": "Named 2D regions",
     "solids": "Named solids",
     "exports": "[{solid, path, allow_open?}] files to write; .stl, .3mf, .step (or .stp; planar faces), .obj, .ply, .off or .glb",
+    "tessellation": "{deflection?, angle?}: how exact B-rep solids are meshed for checks, STL and renders. "
+                    "deflection is the largest sag in recipe units (default 0.1% of the largest size); angle is the "
+                    "largest turn between facets in degrees (default: a full turn divided by the solid's segments)",
     "checks": "[{solid, volume|area|mass|components|size_x|size_y|size_z: {min, max} or {approx, rel|abs}, "
               "is_volume, fits: [x, y, z]}] assertions; a failing check stops the build before anything is written",
 }
