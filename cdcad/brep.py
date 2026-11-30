@@ -19,6 +19,17 @@ import trimesh
 
 from ._common import CADError
 
+def _flush_c_streams():
+    """Flush the C library's stdio buffers, which is where OpenCascade's C++ streams write."""
+    import ctypes
+    import sys
+    try:
+        library = ctypes.CDLL("msvcrt") if sys.platform == "win32" else ctypes.CDLL(None)
+        library.fflush(None)
+    except (OSError, AttributeError):
+        pass
+
+
 class _quiet:
     """Silence OpenCascade's own console messages: they are written to the process's
     standard output, which must carry only the command's JSON result."""
@@ -34,6 +45,7 @@ class _quiet:
     def __exit__(self, *exc):
         import sys
         sys.stdout.flush()
+        _flush_c_streams()  # C++ output buffered during the block must go to the null device
         os.dup2(self.saved, 1)
         os.close(self.saved)
         os.close(self.null)
