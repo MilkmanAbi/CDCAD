@@ -253,7 +253,7 @@ Normal exports require a nonempty, finite, watertight, consistently wound positi
 
 Repair merges vertices, removes duplicate/degenerate faces, fixes normals, and fills simple triangle/quad holes supported by Trimesh. It does not reconstruct arbitrary missing surfaces. Simplification is approximate and can change dimensions or topology; normal export validation still applies. This tool edits triangles, rather than recovering parametric CAD features from STL.
 
-CDCAD uses polygonal profiles and triangle meshes. Rounded rectangle corners, profile offsets, sweeps and implicit fields cover many rounded shapes. Exact STEP/BREP surfaces, fillets on solids and a sketch constraint solver are outside the current geometry model.
+CDCAD uses polygonal profiles and triangle meshes, with an optional exact OpenCascade kernel (`pip install cdcad[brep]`) for solids built from primitives, plain extrusions, booleans, mirror, cut, transforms, fillets and chamfers. Other solids stay meshes. STEP export writes exact curved faces from the kernel and planar faces otherwise. A sketch constraint solver, a feature tree and STEP import are outside the model.
 
 ## Examples and tests
 

@@ -11,6 +11,12 @@ New:
 - `sweep` takes `smooth`, which runs the profile along a spline through the path points.
 - `smooth` solid: a smooth, subdivided surface (Manifold's smooth constructor). Edges sharper than `sharp_angle` stay creased; a faceted sphere becomes a sphere.
 - `REFERENCE.md` tables and `recipe.schema.json` list the new operations.
+- `fillet` and `chamfer` select `edges: convex` or `edges: concave` on the B-rep kernel, by the normals of the two faces at each edge. `mirror`, `cut` (capped half-space) and non-uniform `transform` scale are exact on the kernel too.
+- A refused fillet or chamfer retries at half size, up to three times, and the build report's `notes` say which size was used.
+- Recipe `tessellation: {deflection, angle}` sets how exact solids are meshed for checks, STL and renders. It is part of the cache key.
+- Mesh-path STEP files name the product after the solid and carry the recipe description in their header.
+- The B-rep tests run in CI (`pip install ".[test,brep]"`), where cadquery-ocp has wheels on every platform.
+- README: fillets, splines, exact solids and a tested example. The scope section now describes what the kernel covers.
 - Hybrid B-rep kernel (optional, `pip install cdcad[brep]`, OpenCascade via cadquery-ocp): primitives, extrusions of plain profiles, booleans, uniform scale/rotate/translate, and all-edge fillets and chamfers are built as exact B-rep solids. Their STEP export keeps true curved faces, and fillets take milliseconds. Tessellation sets the mesh that checks, STL and renders use. Solids that need mesh-only operations, and concave/convex edge selection, stay on the mesh path, which also runs when the kernel is absent. `capabilities` reports `brep_kernel`.
 
 # 0.5.0
