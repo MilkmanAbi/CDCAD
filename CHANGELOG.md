@@ -13,6 +13,7 @@ New:
 - `REFERENCE.md` tables and `recipe.schema.json` list the new operations.
 - `fillet` and `chamfer` select `edges: convex` or `edges: concave` on the B-rep kernel, by the normals of the two faces at each edge. `mirror`, `cut` (capped half-space) and non-uniform `transform` scale are exact on the kernel too.
 - A refused fillet or chamfer retries at half size, up to three times, and the build report's `notes` say which size was used.
+- `revolve` (full or partial turn of a hole-free profile on the axis side) and `loft` (sections with increasing z; ruled or smooth) are exact on the B-rep kernel. Other profiles stay on meshes.
 - Recipe `tessellation: {deflection, angle}` sets how exact solids are meshed for checks, STL and renders. It is part of the cache key.
 - Mesh-path STEP files name the product after the solid and carry the recipe description in their header.
 - The B-rep tests run in CI (`pip install ".[test,brep]"`), where cadquery-ocp has wheels on every platform.
