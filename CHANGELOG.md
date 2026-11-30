@@ -2,6 +2,13 @@
 
 New:
 
+- `cdcad gui`: a local page on 127.0.0.1 where you edit a recipe, set its parameters, validate, build and preview it. It calls a JSON API that describes itself (`GET /api`, `GET /api/schema`); failures carry a stable `code` and a `hint`, and requests whose Host or Origin is not local are refused. `--no-browser` prints the address only; `--port 0` picks a free port.
+- `revolve` (full or partial turn of a hole-free profile on the axis side) and `loft` (sections with increasing z; ruled or smooth) are exact on the B-rep kernel. Other profiles stay on meshes.
+
+# 0.6.0
+
+New:
+
 - STEP export: `.step` and `.stp` files hold the mesh as planar faces (coplanar triangles are merged, so a box is six faces and holes are inner loops). Output is deterministic and reads in CAD programs.
 - `fillet` and `chamfer` on solids: any closed solid is rounded or bevelled by Minkowski morphology in Manifold. On convex solids every edge is done; on non-convex solids `edges: concave` fills the seams and rounding convex edges is rejected with a hint (fillet the simple parts before the union).
 - `fillet` and `chamfer` on profiles: exact corner radii and bevels for 2D outlines.
@@ -13,12 +20,17 @@ New:
 - `REFERENCE.md` tables and `recipe.schema.json` list the new operations.
 - `fillet` and `chamfer` select `edges: convex` or `edges: concave` on the B-rep kernel, by the normals of the two faces at each edge. `mirror`, `cut` (capped half-space) and non-uniform `transform` scale are exact on the kernel too.
 - A refused fillet or chamfer retries at half size, up to three times, and the build report's `notes` say which size was used.
-- `revolve` (full or partial turn of a hole-free profile on the axis side) and `loft` (sections with increasing z; ruled or smooth) are exact on the B-rep kernel. Other profiles stay on meshes.
 - Recipe `tessellation: {deflection, angle}` sets how exact solids are meshed for checks, STL and renders. It is part of the cache key.
 - Mesh-path STEP files name the product after the solid and carry the recipe description in their header.
-- The B-rep tests run in CI (`pip install ".[test,brep]"`), where cadquery-ocp has wheels on every platform.
+- CI runs every platform twice: with `pip install ".[test]"` (the mesh path, as a plain install gets it) and with `".[test,brep]"` (the B-rep tests run; cadquery-ocp has wheels on every CI platform). Python 3.14 joins 3.11 and 3.13, pip is upgraded first, and the actions are on their Node 24 releases.
+- Pillow 13 is allowed (`Pillow>=11,<14`).
 - README: fillets, splines, exact solids and a tested example. The scope section now describes what the kernel covers.
 - Hybrid B-rep kernel (optional, `pip install cdcad[brep]`, OpenCascade via cadquery-ocp): primitives, extrusions of plain profiles, booleans, uniform scale/rotate/translate, and all-edge fillets and chamfers are built as exact B-rep solids. Their STEP export keeps true curved faces, and fillets take milliseconds. Tessellation sets the mesh that checks, STL and renders use. Solids that need mesh-only operations, and concave/convex edge selection, stay on the mesh path, which also runs when the kernel is absent. `capabilities` reports `brep_kernel`.
+
+Fixed:
+
+- A `fillet` or `chamfer` on the mesh path could write an STL or 3MF that was not solid: the Minkowski morphology left edges around 1e-11 mm long, which collapse when the file rounds coordinates. They are now merged before export. The README's exact-solids example now builds without the kernel, as it says.
+- `manifold3d>=3.4`: solid fillets and chamfers use its Minkowski operations, which 3.4 added. With 3.0 to 3.3 already installed, they failed with an AttributeError.
 
 # 0.5.0
 

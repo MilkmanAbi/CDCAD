@@ -9,7 +9,7 @@ import trimesh
 from cdcad import generate
 from cdcad._common import CADError
 from cdcad.catalog import OPS
-from cdcad.mesh import from_manifold, to_manifold
+from cdcad.mesh import export_bytes, from_manifold, to_manifold
 from cdcad.step import export_step, planar_faces
 
 
@@ -144,6 +144,20 @@ def test_fillet_of_nonconvex_solid_fills_concave_seam():
     filled = generate.morph(union, {"radius": 1.5, "segments": 8, "edges": "concave"}, "fillet")
     assert filled.is_volume
     assert filled.volume > before
+
+
+@pytest.mark.parametrize("segments", [8, 24])
+def test_concave_fillet_stays_solid_when_written(segments):
+    # The Minkowski closing leaves edges ~1e-11 mm long; the STL and 3MF writers must not
+    # see them collapse into a mesh that is no longer a volume (the README bracket).
+    a = trimesh.creation.box([30, 20, 8])
+    b = trimesh.creation.cylinder(5, 10, sections=64)
+    b.apply_translation([0, 0, 2])
+    union = trimesh.boolean.union([a, b], engine="manifold")
+    filled = generate.morph(union, {"radius": 1, "segments": segments, "edges": "concave"}, "fillet")
+    assert filled.volume > union.volume
+    for suffix in (".stl", ".3mf"):
+        export_bytes(filled, "part" + suffix)   # raises CADError if the written mesh is not solid
 
 
 def test_fillet_all_on_nonconvex_solid_explains_itself():

@@ -1,5 +1,13 @@
 # Cross-platform verification
 
+## CDCAD 0.6.0 (local runs, 2026-11-30)
+
+- Windows on ARM64, CPython 3.14.10, newest dependencies from PyPI (pip 26.3, numpy 2.5.5, scipy 1.18.1, trimesh 5.2.2, manifold3d 3.5.5, Pillow 13.0.0): 326 passed, 23 skipped. The skips are the 22 B-rep tests, because cadquery-ocp has no Windows ARM64 wheel, and the POSIX file-mode test. `pip check` found no conflicts.
+- Before the mesh fillet fix, the same run failed `test_docs` on the README's exact-solids example, as CI did on every platform without the kernel. The new `test_concave_fillet_stays_solid_when_written` fails without the fix and passes with it.
+- `python -m build` with setuptools 84 made a wheel and sdist that pass `twine check --strict`; the wheel holds the bundled font and both licence files. setuptools warns that `cdcad.fonts` is not a listed package, which is harmless because `package-data` ships the files.
+- cadquery-ocp 8.0.1.1.0 has wheels for CPython 3.11, 3.13 and 3.14 on win_amd64, macOS x86_64 and arm64, and manylinux_2_28 x86_64, so every brep job in the CI matrix can install it.
+- Not run locally: the B-rep kernel (CI covers it on every platform), macOS, Linux, and the dependency lower bounds. `manifold3d>=3.4` was checked against the manifold3d Python bindings source, not installed.
+
 ## CDCAD 0.5.0 (local runs, 2026-11-15)
 
 - Windows x64, CPython 3.13.14, dependencies pinned by `requirements-tested.txt`: 286 passed, 1 skipped (the POSIX file-mode test) in about two minutes. New suites cover the regressions fixed in 0.5.0, the expression language, every new operation against analytic volumes, every catalog example, every example recipe and its checks, rendering, `describe`/`guide`, the Python builder, the MCP server (scripted JSON-RPC sessions) and the snippets in README, REFERENCE, PROJECTS and SCRIPTING.

@@ -690,6 +690,10 @@ def morph(mesh, node, kind):
             raise CADError(f"A {kind} of {size:g} removes the whole solid",
                            hint="use a size below half the thinnest part")
         body = body.minkowski_sum(tool)
+    # Minkowski sums leave edges around 1e-11 mm long. STL and 3MF round them away, and the
+    # file is then not solid, so collapse anything far below the export precision.
+    lo, hi = body.bounding_box()[:3], body.bounding_box()[3:]
+    body = body.simplify(1e-6*max(1.0, *(b - a for a, b in zip(lo, hi))))
     return from_manifold(body, kind)
 
 
