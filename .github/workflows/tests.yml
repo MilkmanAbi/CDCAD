@@ -15,8 +15,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - name: Install CDCAD
-        run: python -m pip install ".[test]"
+      - name: Install CDCAD with the B-rep kernel
+        # cadquery-ocp has wheels for Linux x86_64 (manylinux_2_28), macOS arm64 and Intel (macOS 13+),
+        # and Windows on both Python versions, so the B-rep tests run on every matrix entry.
+        run: python -m pip install ".[test,brep]"
       - name: Test
         run: python -m pytest -q
       - name: Smoke-test the installed CLI
