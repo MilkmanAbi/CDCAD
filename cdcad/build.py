@@ -164,4 +164,6 @@ def build(recipe, base, out_dir=None, targets=None, force=False, dry_run=False, 
     result = {"ok": True, "version": VERSION, "units": "mm", "exports": reports}
     if recipe.get("checks"):
         result["checks"] = checks
+    if engine.notes:
+        result["notes"] = list(engine.notes)
     return {**result, **extra, "trace": engine.trace}

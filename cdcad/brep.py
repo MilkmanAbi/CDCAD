@@ -302,9 +302,8 @@ def selected_edges(shape, which, size):
     return [e for e in edges if edge_convexity(shape, faces, e, extent) == which]
 
 
-def edge_operation(shape, size, kind, which="all"):
-    """Round (fillet) or bevel (chamfer) the edges of a solid by ``size``. ``which`` is 'all',
-    'convex' or 'concave': the edges whose solid angle is that kind."""
+def _edge_attempt(shape, size, kind, which):
+    """One attempt at rounding or bevelling the selected edges by ``size``."""
     if kind == "fillet":
         from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
         maker = BRepFilletAPI_MakeFillet(shape)
@@ -324,8 +323,29 @@ def edge_operation(shape, size, kind, which="all"):
     return maker.Shape()
 
 
-def build(node, children):
-    """The shape of a B-rep solid node. ``children`` are shapes of its inputs, in order."""
+def edge_operation(shape, size, kind, which="all", notes=None):
+    """Round (fillet) or bevel (chamfer) the edges of a solid by ``size``. ``which`` is 'all',
+    'convex' or 'concave': the edges whose solid angle is that kind.
+
+    OpenCascade sometimes refuses a radius that is too large for a narrow face. Then the size is
+    halved, up to three times, and the size used is appended to ``notes``."""
+    failure = None
+    for step in range(4):
+        candidate = size/2**step
+        try:
+            result = _edge_attempt(shape, candidate, kind, which)
+        except CADError as exc:
+            failure = exc
+            continue
+        if step and notes is not None:
+            notes.append(f"{kind} of {size:g} {which} edges was refused by OpenCascade; used {candidate:g} instead")
+        return result
+    raise failure
+
+
+def build(node, children, notes=None):
+    """The shape of a B-rep solid node. ``children`` are shapes of its inputs, in order;
+    ``notes`` collects remarks about what was done differently from the recipe."""
     op = node["op"]
     if op in BREP_PRIMITIVES:
         return primitive(node)
@@ -344,7 +364,7 @@ def build(node, children):
         return cut_by_plane(children[0], node)
     if op in ("fillet", "chamfer"):
         return edge_operation(children[0], node["radius" if op == "fillet" else "distance"], op,
-                              node.get("edges", "all"))
+                              node.get("edges", "all"), notes)
     raise CADError(f"Not a B-rep operation: {op}")
 
 

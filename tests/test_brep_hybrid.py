@@ -150,3 +150,22 @@ def test_public_api_reports_kernel_status():
     from cdcad.cli import _brep_available
     assert _brep_available() == brep.available()
     assert cad.__version__
+
+
+@needs_kernel
+def test_a_refused_fillet_retries_smaller_and_says_so(tmp_path):
+    raw = {"solids": {"box": {"op": "box", "size": [20, 10, 4]},
+                      "cyl": {"op": "cylinder", "radius": 3, "height": 6},
+                      "u": {"op": "union", "inputs": ["box", "cyl"]},
+                      "part": {"op": "fillet", "input": "u", "radius": 0.5}}}
+    report = run(raw, tmp_path)
+    assert report["exports"][0]["is_volume"]
+    assert any("used 0.25 instead" in note for note in report["notes"])
+
+
+@needs_kernel
+def test_no_notes_when_the_radius_is_accepted(tmp_path):
+    raw = {"solids": {"box": {"op": "box", "size": [20, 10, 4]},
+                      "part": {"op": "fillet", "input": "box", "radius": 0.5}}}
+    report = run(raw, tmp_path)
+    assert "notes" not in report
