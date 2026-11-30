@@ -23,6 +23,7 @@ New:
 Fixed:
 
 - A `fillet` or `chamfer` on the mesh path could write an STL or 3MF that was not solid: the Minkowski morphology left edges around 1e-11 mm long, which collapse when the file rounds coordinates. They are now merged before export. The README's exact-solids example now builds without the kernel, as it says.
+- `manifold3d>=3.4`: solid fillets and chamfers use its Minkowski operations, which 3.4 added. With 3.0 to 3.3 already installed, they failed with an AttributeError.
 
 # 0.5.0
 
