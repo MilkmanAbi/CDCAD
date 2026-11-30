@@ -3,6 +3,7 @@
 New:
 
 - `cdcad gui`: a local page on 127.0.0.1 where you edit a recipe, set its parameters, validate, build and preview it. It calls a JSON API that describes itself (`GET /api`, `GET /api/schema`); failures carry a stable `code` and a `hint`, and requests whose Host or Origin is not local are refused. `--no-browser` prints the address only; `--port 0` picks a free port.
+- `revolve` (full or partial turn of a hole-free profile on the axis side) and `loft` (sections with increasing z; ruled or smooth) are exact on the B-rep kernel. Other profiles stay on meshes.
 
 # 0.6.0
 

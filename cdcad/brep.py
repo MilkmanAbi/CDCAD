@@ -52,8 +52,8 @@ class _quiet:
         return False
 
 BREP_PRIMITIVES = ("box", "cylinder", "cone", "sphere", "torus")
-BREP_OPS = BREP_PRIMITIVES + ("extrude", "union", "difference", "intersection", "transform", "mirror", "cut",
-                              "fillet", "chamfer")
+BREP_OPS = BREP_PRIMITIVES + ("extrude", "revolve", "loft", "union", "difference", "intersection", "transform",
+                              "mirror", "cut", "fillet", "chamfer")
 
 
 _silenced = False
@@ -204,6 +204,48 @@ def cut_by_plane(shape, node):
     placement.Invert()
     half_space = BRepBuilderAPI_Transform(half_space, placement, True).Shape()
     return _common(shape, half_space)
+
+
+def _planar_wire(points, to_3d):
+    """A closed wire through 2D points mapped to 3D by ``to_3d``."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakePolygon
+    poly = BRepBuilderAPI_MakePolygon()
+    for point in points:
+        poly.Add(to_3d(point))
+    poly.Close()
+    return poly.Wire()
+
+
+def revolved(geom, node):
+    """Solid of revolution about the Z axis; the profile's X is the radius and its Y is Z."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeRevol
+    from OCP.gp import gp_Ax1, gp_Dir
+    ring = list(geom.exterior.coords)[:-1]
+    wire = _planar_wire(ring, lambda q: _pnt(q[0], 0, q[1]))
+    face = BRepBuilderAPI_MakeFace(wire, True).Face()
+    angle = math.radians(float(node.get("angle", 360)))
+    axis = gp_Ax1(_pnt(0, 0, 0), gp_Dir(0, 0, 1))
+    maker = BRepPrimAPI_MakeRevol(face, axis, angle, True)
+    if not maker.IsDone():
+        raise CADError("OpenCascade could not revolve this profile",
+                       hint="keep the profile on the X >= 0 side and away from self-intersections")
+    return maker.Shape()
+
+
+def lofted(sections, smooth=False):
+    """Solid through polygon sections at increasing z: ruled faces between them, or curved ones
+    when ``smooth``. Each section is (shapely polygon, z)."""
+    from OCP.BRepOffsetAPI import BRepOffsetAPI_ThruSections
+    maker = BRepOffsetAPI_ThruSections(True, not smooth)
+    for geom, z in sections:
+        ring = list(geom.exterior.coords)[:-1]
+        maker.AddWire(_planar_wire(ring, lambda q, z=z: _pnt(q[0], q[1], z)))
+    maker.Build()
+    if not maker.IsDone():
+        raise CADError("OpenCascade could not loft these sections",
+                       hint="use sections with the same number of corners, or add an intermediate section")
+    return maker.Shape()
 
 
 def transformed(shape, node):
@@ -380,6 +422,10 @@ def build(node, children, notes=None):
         return result
     if op == "transform":
         return transformed(children[0], node)
+    if op == "revolve":
+        return revolved(node["_profile"], node)
+    if op == "loft":
+        return lofted(node["_sections"], node.get("smooth", False))
     if op == "mirror":
         return mirrored(children[0], node)
     if op == "cut":
