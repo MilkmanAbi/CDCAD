@@ -124,6 +124,10 @@ python -m pip install "cdcad[brep]"
 
 If OpenCascade refuses a radius where a face is too narrow, the build halves it and says so in the report's `notes`. Without the extra, the same recipe still builds, on meshes.
 
+## A local page
+
+`cdcad gui` opens a page on 127.0.0.1 where you edit a recipe, set its parameters, validate, build and preview it. It calls the same JSON API that scripts and coding assistants can use (`GET /api` describes it). Nothing leaves your machine. Use `--no-browser` to print the address only, or `--port 0` for a free port.
+
 ## From Python
 
 `examples/vase.py` samples a radius formula every 1.5 mm and revolves the outline. `examples/ripple.py` saves a numpy height map and turns it into a relief. `examples/design-sweep.py` builds one plate at three thicknesses and checks each volume against the formula. The recipe builder writes the same JSON recipes with less typing:
