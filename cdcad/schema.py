@@ -63,6 +63,10 @@ def recipe_schema():
                                      "properties": {"solid": STR, "path": STR, "allow_open": BOOL},
                                      "required": ["solid", "path"]}, 0),
                             "description": RECIPE_FIELDS["exports"]},
+                "tessellation": {"type": "object", "additionalProperties": False, "minProperties": 1,
+                                 "properties": {"deflection": POS,
+                                                "angle": {"type": "number", "exclusiveMinimum": 0, "maximum": 180}},
+                                 "description": RECIPE_FIELDS["tessellation"]},
                 "checks": {**array(CHECK, 0), "description": RECIPE_FIELDS["checks"]}}}
 
 
