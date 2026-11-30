@@ -24,7 +24,13 @@ Things that commonly go wrong:
 - Field expressions (`implicit`, `graph`, `function`, `curve`, sweep `curve`) are formulas without `=`; inside `implicit` is where f < 0.
 - `implicit` cost grows with (size / resolution)³; start coarse.
 
-When you can run Python, `cdcad.Recipe` builds the same JSON with operators (`a - b`) and parameter arithmetic; see SCRIPTING.md. Where an assistant can only call tools, `cdcad mcp` serves the same features over the Model Context Protocol.
+When you can run Python, `cdcad.Recipe` builds the same JSON with operators (`a - b`) and parameter arithmetic; see SCRIPTING.md. Where an assistant can only call tools, `cdcad mcp` serves the same features over the Model Context Protocol, and `cdcad gui` serves a local page and JSON API (see below).
+
+Three ways to drive CDCAD without typing commands:
+
+- The command line: every command prints one JSON object (`cdcad --pretty` to read it). `cdcad guide --text` and `cdcad describe OP --text` explain the recipe format.
+- `cdcad mcp`: the same features as Model Context Protocol tools.
+- `cdcad gui`: a local page on 127.0.0.1 with a JSON API. Its first line of output is JSON and lists the endpoints. `GET /api` describes every endpoint, its request and response fields and the error codes; `GET /api/schema` is the recipe JSON Schema. Failures carry a `code` (`invalid_json`, `invalid_recipe`, `check_failed`, `output_exists`, `source_folder_missing`, `cad_error`) and a `hint`, so branch on the code, not the text. The API refuses requests whose Host or Origin is not local.
 
 ## Working on CDCAD
 

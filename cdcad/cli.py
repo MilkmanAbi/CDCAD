@@ -35,6 +35,9 @@ def parser():
     discovery = commands.add_parser("capabilities", help="List commands, modeling operations, and supported formats")
     discovery.set_defaults(handler=capabilities, command_choices=commands.choices,
                            project_choices=project_commands.choices)
+    gui = commands.add_parser("gui", help="Open a local browser page to edit, build and preview recipes (127.0.0.1 only)")
+    gui.add_argument("--port", type=int, default=8765, help="Port on 127.0.0.1 (default 8765; 0 picks a free one)")
+    gui.add_argument("--no-browser", action="store_true", help="Print the address without opening a browser")
     commands.add_parser("serve", help="Run a persistent JSON-lines process on stdin/stdout")
     commands.add_parser("mcp", help="Run a Model Context Protocol tool server on stdin/stdout (for MCP clients)")
     return application
@@ -60,7 +63,7 @@ def capabilities(args):
 
 
 def execute(args):
-    if args.command in ("serve", "mcp"):
+    if args.command in ("serve", "mcp", "gui"):
         raise CADError(f"{args.command} is a top-level process mode and cannot be nested")
     return args.handler(args)
 
@@ -75,6 +78,9 @@ def main(argv=None):
         if args.command == "mcp":
             from .mcp import serve
             return serve(application, execute)
+        if args.command == "gui":
+            from .gui import run
+            return run(args.port, not args.no_browser)
         indent = 2 if args.pretty else None
         separators = None if args.pretty else (",", ":")
         result = execute(args)
