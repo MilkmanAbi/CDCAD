@@ -647,7 +647,8 @@ class _Editor:
         ring = self.grown(feature, 2*self.fine)
         ends = [self.own_end(feature, end, 0 if end.open else sign*2*self.fine)
                 for end, sign in ((feature.lo, -1), (feature.hi, 1))]
-        plug = self.tool(feature, ring, *ends)
+        curved = [self.surface_beyond(feature, end) if end.open and end.bend >= self.fine else None for end in (feature.lo, feature.hi)]
+        plug = self.domed(feature, ring, ends, curved) if any(curved) else self.tool(feature, ring, *ends)
         for end, sign in ((feature.lo, -1), (feature.hi, 1)):
             if end.tip:  # the conical bottom a drill leaves
                 import manifold3d
@@ -669,8 +670,54 @@ class _Editor:
             if not names or names - removed:
                 plug = plug - void
         self.body = self.body + plug
-        if any(end.bend >= self.fine for end in (feature.lo, feature.hi)):
+        if any(end.bend >= self.fine and not (end.open and surface) for end, surface in zip((feature.lo, feature.hi), curved)):
             notes.append(f"{feature.name}: opens onto a curved surface; the patch is flat between the rim's points")
+
+    def surface_beyond(self, feature, end):
+        """The curved surface this hole opens onto (a cylinder, sphere or cone), or None."""
+        from .surfaces import continue_surface
+        ring = self.grown(feature, 3*self.fine)
+        rim = feature.point(ring, self.rims[id(end)])
+        reach = float(np.linalg.norm(ring - feature.centre, axis=1).max())
+        def inside(points):
+            across = np.column_stack([points @ feature.u, points @ feature.v]) - feature.centre
+            return np.linalg.norm(across, axis=1) < 0.999*reach
+        surface = continue_surface(self.found.mesh, rim, inside, 0.03*end.bend + 10*self.fine, reach)
+        if surface is None:
+            return None
+        spots = (ring + feature.centre)/2
+        heights = surface.along(feature.point(spots, 0.0), feature.axis, end.at(spots)) - end.at(spots)
+        # It must cross the whole opening, about where the opening is.
+        return surface if np.isfinite(heights).all() and np.abs(heights).max() < 3*end.bend + 0.1*reach else None
+
+    def domed(self, feature, ring, ends, surfaces):
+        """Like ``tool``, but with ends that follow a curved surface between the rim's points."""
+        import trimesh
+        from .mesh import to_manifold
+        steps, count = 12, len(ring)
+        shares = np.arange(steps, 0, -1)/steps
+        flat = np.vstack([*(feature.centre + share*(ring - feature.centre) for share in shares), feature.centre])
+        sheets = []
+        for end, own, surface in zip((feature.lo, feature.hi), ends, surfaces):
+            rim = np.broadcast_to(own(ring), count).astype(float)
+            if surface is None:  # straight from the rim to the middle
+                heights = end.at(flat)
+                heights[:-1] += (shares[:, None]*(rim - end.at(ring))).ravel()
+            else:
+                heights = surface.along(feature.point(flat, 0.0), feature.axis, end.at(flat))
+                lift = rim - heights[:count]  # the rim lies on flat triangles, a hair below the true surface
+                heights += np.concatenate([*(share**4*lift for share in shares), [0.0]])
+                heights[:count] = rim
+            sheets.append(feature.point(flat, heights))
+        i = np.arange(count)
+        j = (i + 1) % count
+        faces = [np.concatenate([np.column_stack([k*count + i, k*count + j, (k + 1)*count + j]),
+                                 np.column_stack([k*count + i, (k + 1)*count + j, (k + 1)*count + i])]) for k in range(steps - 1)]
+        faces.append(np.column_stack([(steps - 1)*count + i, (steps - 1)*count + j, np.full(count, steps*count)]))
+        cap, size = np.concatenate(faces), len(flat)
+        wall = np.concatenate([np.column_stack([i, j, size + j]), np.column_stack([i, size + j, size + i])])
+        solid = trimesh.Trimesh(np.vstack(sheets), np.concatenate([cap[:, ::-1], cap + size, wall]), process=False)
+        return to_manifold(solid)
 
     # ---- bosses
 

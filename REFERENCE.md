@@ -116,7 +116,7 @@ Short form on the command line: `hole1 diameter=5`, `hole1,hole2 remove`, `hole:
 
 The order of the edits doesn't matter. A boss that moves takes the holes drilled into it along.
 
-Limits: features marked `not_editable` (a boss on a curved surface, a hole that opens onto a step) are refused, and so is filling a hole whose wall has an opening that isn't a recognised hole; a hole that opens onto a curved surface is filled flat between its rim's points (a note says so), and a moved hole doesn't take its countersink along.
+Limits: features marked `not_editable` (a boss on a curved surface, a hole that opens onto a step) are refused, and so is filling a hole whose wall has an opening that isn't a recognised hole; a hole that opens onto a cylinder, ball or cone is closed with that surface, on any other curved surface flat between its rim's points (a note says so), and a moved hole doesn't take its countersink along.
 
 `stretch` cuts at a plane, moves the far side and fills the gap with the cross-section, so nothing is scaled. Choose a plane that misses the holes. `diff` compares two files or recipes where they stand and ignores differences thinner than `--tolerance` (0.01 mm). `adopt` writes a recipe that imports the file and has its hole and boss sizes and outer faces as parameters; until one changes, it builds the same shape.
 

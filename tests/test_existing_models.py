@@ -247,7 +247,7 @@ def test_a_radial_hole_in_a_tube_does_not_cut_the_far_wall():
     assert Comparison(mesh, wider).bounds()[0][0] > 10
     notes = []
     filled = modify(mesh, [{"where": {"kind": "hole", "diameter": 4}, "remove": True}], notes)
-    assert filled.volume == pytest.approx(40*(disc(15) - disc(12)), rel=1e-4) and "curved" in notes[0]
+    assert filled.volume == pytest.approx(40*(disc(15) - disc(12)), rel=1e-5) and notes == []
 
 
 def test_edits_that_change_nothing_leave_the_mesh_alone(plate):
