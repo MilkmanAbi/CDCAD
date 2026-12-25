@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import shlex
 import sys
 import time
 
@@ -31,6 +32,67 @@ def run_command(command_parser, execute, argv, stdin=""):
         sys.stdin = old_stdin
     json.dumps(result, allow_nan=False)
     return result
+
+
+def split_line(line):
+    """The arguments of a command line. Quotes group words; a backslash is just a character, as
+    in Windows paths. A line that starts with [ is a JSON array."""
+    line = line.strip()
+    if line.startswith("["):
+        try:
+            words = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise CADError(f"Not a JSON array of strings: {exc}") from exc
+    else:
+        reader = shlex.shlex(line, posix=True, punctuation_chars=False)
+        reader.whitespace_split, reader.escape, reader.commenters = True, "", ""
+        try:
+            words = list(reader)
+        except ValueError as exc:
+            raise CADError(f"{exc}: {line}", hint="close the quotes, or write the command as a JSON array of strings") from exc
+    return words[1:] if words[:1] == ["cdcad"] else words
+
+
+def run_lines(command_parser, execute, lines, keep_going=False):
+    """Run command lines one after another in this process, yielding a report for each. The
+    first failure ends it unless ``keep_going``."""
+    for number, line in enumerate(lines, start=1):
+        started, shown = time.perf_counter(), line
+        try:
+            argv = split_line(line) if isinstance(line, str) else line
+            shown = argv if isinstance(line, str) and line.strip().startswith("[") else line
+            result = run_command(command_parser, execute, argv)
+            report = {"step": number, "ok": True, "command": shown, "result": result}
+        except Exception as exc:  # noqa: BLE001  reported like any failed command
+            report = {"step": number, "command": shown, **error_report(exc)}
+        report["seconds"] = round(time.perf_counter() - started, 3)
+        yield report
+        if not report["ok"] and not keep_going:
+            left = len(lines) - number
+            if left:
+                yield {"step": number + 1, "ok": False, "error": f"{left} command{'s' if left > 1 else ''} not run", "type": "CADError"}
+            return
+
+
+def run_file(command_parser, execute, args):
+    """cdcad run: one report per line on stdout, and exit code 2 if a command failed."""
+    lines = list(args.command_line)
+    if args.file == "-":
+        lines += sys.stdin.read().splitlines()
+    elif args.file:
+        try:
+            with open(args.file, encoding="utf-8-sig") as f:
+                lines += f.read().splitlines()
+        except (OSError, UnicodeDecodeError) as exc:
+            raise CADError(f"Cannot read {args.file}: {exc}") from exc
+    lines = [line for line in lines if line.strip() and not line.lstrip().startswith("#")]
+    if not lines:
+        raise CADError("Nothing to run", hint='give a file with one command per line, - for stdin, or -c "features part.stl"')
+    failed = False
+    for report in run_lines(command_parser, execute, lines, args.keep_going):
+        failed |= not report["ok"]
+        print(json.dumps(report, indent=2 if args.pretty else None, allow_nan=False, separators=None if args.pretty else (",", ":")), flush=True)
+    return 2 if failed else 0
 
 
 def serve(command_parser, execute):

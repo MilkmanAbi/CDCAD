@@ -77,6 +77,8 @@ r.render(part, "plate.png")    # preview picture
 
 ## Persistent subprocess
 
+`cdcad run FILE` runs one command per line (`-` for stdin, `-c "..."` for a command on the spot) and prints one JSON object per command: `step`, `ok`, `command`, `result` or `error`, and `seconds`. It stops at the first failure with exit code 2; `--keep-going` goes on. Quotes group words and backslashes are plain characters; a line can also be a JSON array of arguments. Files that are read again unchanged are not parsed again.
+
 `cdcad serve` accepts one JSON object per line. Send an argument vector without the executable and an optional `stdin` string. Responses echo `id` and contain `ok`, `seconds`, and either `result` or `error`, `type` and sometimes `hint`. Commands execute sequentially and an invalid request leaves the process available for the next line. Close stdin to end the session.
 
 ```jsonl

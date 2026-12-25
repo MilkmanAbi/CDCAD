@@ -2,6 +2,8 @@
 
 New:
 
+- `cdcad run`: many commands in one process, one per line, with one line of JSON each. Loaded files and their features are reused, also by `serve` and `mcp`. MCP tool `cdcad_run`.
+- `cdcad inside` measures walls 40 or more times faster, and large meshes get as many samples as small ones.
 - `cdcad features`: finds and names the holes, hexes, slots, pockets, round bosses and flat faces of any mesh.
 - `cdcad modify` and the `modify` operation: resize, move, deepen or remove those features and push faces, leaving the rest alone. `--within` refuses edits that reach outside a box.
 - `modify` closes a hole on a cylinder, ball or cone with that surface instead of a flat patch.

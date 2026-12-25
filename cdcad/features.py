@@ -10,6 +10,7 @@ guessed at.
 exact tools, so the rest of the model keeps its shape. All names in one ``modify`` refer to
 the mesh it was given, so removing hole1 does not renumber hole2 half way through.
 """
+import copy
 import math
 
 import numpy as np
@@ -453,8 +454,22 @@ class Detected:
         return result
 
 
+_FOUND = []  # (content of a mesh, what was found in it) of the last few, for processes that run many commands
+
+
 def detect(mesh):
-    return Detected(mesh)
+    content = hash(mesh.vertices), hash(mesh.faces)
+    known = next((found for key, found in _FOUND if key == content), None)
+    if known is None:
+        known = Detected(mesh)
+        known.mesh = None
+        _FOUND.append((content, known))
+        del _FOUND[:-8]
+    # Editing moves the ends of features, so everyone gets features of their own.
+    found = copy.copy(known)
+    found.features = copy.deepcopy(known.features)
+    found.faces, found.rounds, found._lines, found.mesh = list(known.faces), dict(known.rounds), dict(known._lines), mesh
+    return found
 
 
 # ---- editing ------------------------------------------------------------------------------

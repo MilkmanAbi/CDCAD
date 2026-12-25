@@ -43,6 +43,12 @@ def parser():
     gui = commands.add_parser("gui", help="Open a local browser page to edit, build and preview recipes (127.0.0.1 only)")
     gui.add_argument("--port", type=int, default=8765, help="Port on 127.0.0.1 (default 8765; 0 picks a free one)")
     gui.add_argument("--no-browser", action="store_true", help="Print the address without opening a browser")
+    run = commands.add_parser("run", help="Run several commands in one process, which is much faster than one by one",
+                              description="Run cdcad commands one per line, from a file, stdin or -c. Every command prints one line of JSON "
+                                          "with step, ok, command, result (or error) and seconds. Empty lines and lines starting with # are skipped.")
+    run.add_argument("file", nargs="?", help="File with one command per line (- for stdin)")
+    run.add_argument("-c", dest="command_line", action="append", default=[], metavar="COMMAND", help='A command, repeatable: -c "features part.stl"')
+    run.add_argument("--keep-going", action="store_true", help="Go on after a failed command")
     commands.add_parser("serve", help="Run a persistent JSON-lines process on stdin/stdout")
     commands.add_parser("mcp", help="Run a Model Context Protocol tool server on stdin/stdout (for MCP clients)")
     return application
@@ -68,7 +74,7 @@ def capabilities(args):
 
 
 def execute(args):
-    if args.command in ("serve", "mcp", "gui"):
+    if args.command in ("run", "serve", "mcp", "gui"):
         raise CADError(f"{args.command} is a top-level process mode and cannot be nested")
     return args.handler(args)
 
@@ -77,6 +83,9 @@ def main(argv=None):
     application = parser()
     args = application.parse_args(argv)
     try:
+        if args.command == "run":
+            from .worker import run_file
+            return run_file(application, execute, args)
         if args.command == "serve":
             from .worker import serve
             return serve(application, execute)

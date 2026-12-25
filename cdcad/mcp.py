@@ -142,6 +142,13 @@ TOOLS = [
          "from": {"type": "string", "enum": list(UNITS), "description": "What the file's numbers were really meant in"},
          "output": {"type": "string", "description": "File to write"},
          "force": {"type": "boolean", "description": "Replace an existing file"}}}},
+    {"name": "cdcad_run", "title": "Run several commands",
+     "description": "Run cdcad command lines one after another and get every result in one answer. Stops at the first failure. "
+                    "Use it for a sequence you already know, such as modify, diff and inspect.",
+     "inputSchema": {"type": "object", "required": ["commands"], "properties": {
+         "commands": {"type": "array", "minItems": 1, "items": {"anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
+                      "description": "Each a command line without the program name, as a string or an array of arguments"},
+         "keep_going": {"type": "boolean", "description": "Go on after a failure"}}}},
     {"name": "cdcad_cli", "title": "Run any cdcad command",
      "description": "Run a cdcad command line (without the program name), e.g. [\"project\", \"build\", \"demo\"]. "
                     "stdin supplies input for arguments given as -.",
@@ -174,8 +181,9 @@ def _recipe_args(arguments, argv):
 
 class Server:
     def __init__(self, command_parser, execute):
-        from .worker import run_command
+        from .worker import run_command, run_lines
         self.run = lambda argv, stdin="": run_command(command_parser, execute, argv, stdin)
+        self.run_lines = lambda lines, keep_going: run_lines(command_parser, execute, lines, keep_going)
 
     def call(self, name, arguments):
         """Content blocks for a tool call."""
@@ -256,6 +264,9 @@ class Server:
             return [{"type": "text", "text": json.dumps(self.run(argv))}]
         if name == "cdcad_diff":
             return self.diff(arguments)
+        if name == "cdcad_run":
+            return [{"type": "text", "text": json.dumps(report)}
+                    for report in self.run_lines(arguments["commands"], bool(arguments.get("keep_going")))]
         if name == "cdcad_cli":
             result = self.run(list(arguments.get("args", [])), arguments.get("stdin", ""))
             return [{"type": "text", "text": result if isinstance(result, str) else json.dumps(result)}]

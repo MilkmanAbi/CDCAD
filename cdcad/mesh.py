@@ -504,9 +504,26 @@ def export_3mf(mesh, parts=None):
     return buffer.getvalue()
 
 
+_LOADED = {}  # the last few files, for processes that run many commands
+KEPT_FACES = 3_000_000
+
+
 def load_model(file):
     """The parts of a file (see Model). Formats without named parts give a single one."""
     file = Path(file)
+    try:
+        state = file.stat()
+        key = str(file.resolve()), state.st_mtime_ns, state.st_size
+    except OSError:
+        return _read_model(file)
+    model = _LOADED.pop(key, None) or _read_model(file)
+    _LOADED[key] = model
+    while len(_LOADED) > 8 or (len(_LOADED) > 1 and sum(len(m.faces) for kept in _LOADED.values() for _, m in kept.parts) > KEPT_FACES):
+        del _LOADED[next(iter(_LOADED))]
+    return Model([(name, mesh.copy(include_cache=True)) for name, mesh in model.parts], model.notes)
+
+
+def _read_model(file):
     if file.suffix.lower() not in MESH_INPUTS:
         raise CADError("Mesh input must be STL, OBJ, PLY, OFF, GLB, 3MF or STEP")
     if not file.is_file():
