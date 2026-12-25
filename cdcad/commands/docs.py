@@ -197,6 +197,12 @@ or PrusaSlicer on this computer, using the printer and presets of a project save
 --material PETG` describes a plain printer. The G-code is read back and refused if it leaves the bed or doesn't match the
 model. `cdcad gcode part.gcode --model part.stl` checks any G-code. Nothing is ever sent to a printer.
 
+## With other agents
+Several agents on one project folder: `cdcad project claim DIR PART --as NAME --wait 60` gives a ticket or a place in the queue; edit with
+`--ticket T`, then `cdcad project release DIR --ticket T`. Different parts never wait. `project status` shows who holds what, `project verify`
+runs specs/PART.json, `project ready` says whether everything passes as it is now. `project features` and `project modify` edit a part by name.
+Alone, no claim is needed.
+
 ## Many commands at once
 `cdcad run -c "modify a.stl -o b.stl --edit 'hole1 diameter=5'" -c "diff a.stl b.stl"` starts up once, so it is much
 faster than separate calls; `cdcad run steps.txt` reads one command per line.

@@ -203,6 +203,24 @@ TOOLS = [
          "against": {"type": "string", "description": "A scan or model it should match"}, "within": {"type": ["number", "string"], "description": "Allowed distance, default 0.2 mm"},
          "percent": {"type": "number"}, "allow_unscanned": {"type": "number", "description": "Percent of the model a scan may have missed, default 5"}, "align": {"type": "boolean", "description": "Move the against file onto the model first"},
          "part": PART, "image": {"type": "boolean", "description": "Also draw the places that failed (default false)"}}}},
+    {"name": "cdcad_project", "title": "Work on a project folder with others",
+     "description": "One project folder, several agents. status: who holds what, what is free, which checks stand. claim parts before a series of "
+                    "edits: granted, or a place in the queue; then wait (answers at once: if not granted, do something else for retry_after seconds and "
+                    "wait again). Agents on different parts never wait for each other. features and modify: a part's holes, bosses and faces by name. "
+                    "release when done. watch: what others did since event N. verify: run specs/PART.json. report: your own finding about a "
+                    "version of a part. ready: does everything pass as it is now? Other edits: cdcad_cli with [\"project\", \"set\", ..., \"--ticket\", T].",
+     "inputSchema": {"type": "object", "required": ["action", "directory"], "properties": {
+         "action": {"enum": ["status", "claim", "wait", "release", "features", "modify", "verify", "report", "watch", "ready"]},
+         "directory": {"type": "string", "description": "The folder with project.json"},
+         "parts": {"type": "array", "items": {"type": "string"}, "description": "Parts or assemblies; claim all you need together"},
+         "ticket": {"type": "string", "description": "From claim; for wait, release, modify, or to add free parts with claim"},
+         "as": {"type": "string", "description": "Your name, for others to read"}, "for": {"type": "string", "description": "claim: what you are going to do"},
+         "all": {"type": "boolean", "description": "claim: the whole project"},
+         "edits": {"type": "array", "items": {"type": "string"}, "description": "modify: for example hole1 diameter=5, or add hole on=top at=10,20 diameter=4 through"},
+         "since": {"type": "integer", "description": "watch: last_event of the previous answer"},
+         "make": {"type": "boolean", "description": "verify: write specs that describe the parts as they are, to edit"},
+         "result": {"enum": ["pass", "fail"]}, "version": {"type": "string", "description": "report: the version you looked at"},
+         "note": {"type": "string", "description": "report: what you found"}}}},
     {"name": "cdcad_run", "title": "Run several commands",
      "description": "Run cdcad command lines one after another and get every result in one answer. Stops at the first failure. "
                     "Use it for a sequence you already know, such as modify, diff and inspect.",
@@ -290,6 +308,8 @@ class Server:
                     argv += [option, str(arguments[key])] if arguments.get(key) else []
                 argv += ["--force"] if arguments.get("force") else []
             return [{"type": "text", "text": json.dumps(self.run(argv))}]
+        if name == "cdcad_project":
+            return [{"type": "text", "text": json.dumps(self.project(arguments))}]
         if name == "cdcad_views":
             return self.views(arguments)
         if name == "cdcad_modify":
@@ -392,6 +412,25 @@ class Server:
         finally:
             if folder:
                 folder.cleanup()
+
+    def project(self, arguments):
+        action, parts = arguments["action"], [str(p) for p in arguments.get("parts") or []]
+        takes = {"claim": ("ticket", "as", "for", "all"), "wait": ("ticket",), "release": ("ticket",), "modify": ("ticket", "as"), "watch": ("since",),
+                 "verify": ("make",), "report": ("result", "version", "note", "as")}.get(action, ())
+        if action in ("features", "modify", "report") and len(parts) != 1:
+            raise CADError(f"{action} takes one part")
+        argv = ["project", action, str(arguments["directory"])]
+        if action == "watch" and parts:
+            argv += ["--part", parts[0]]
+        elif action in ("claim", "verify", "features", "modify", "report"):
+            argv += parts
+        for edit in (arguments.get("edits") or []) if action == "modify" else []:
+            argv.append(f"--edit={edit}")
+        for key in takes:
+            value = arguments.get(key)
+            if value is not None and value is not False:
+                argv.append(f"--{key}" if value is True else f"--{key}={value}")
+        return self.run(argv)
 
     def diff(self, arguments):
         argv = ["diff", str(arguments["before"]), str(arguments["after"]), *_part(arguments)]

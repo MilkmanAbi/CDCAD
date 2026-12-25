@@ -166,6 +166,8 @@ Under `solid`, `points_to_surface` says how well the solid follows the points, `
 | `fits` | `[220, 220, 250]`, in any axis-aligned orientation |
 | `features` | Holes, hexes, slots, pockets and round bosses: see below |
 | `distances` | `{"between": ["hole1", "hole3"], "is": 48}`: between axes, or parallel faces, by the names of `cdcad features` |
+| `clearances` | `{"between": ["lid", "box"], "gap": {"min": 0.2}}`: the narrowest gap between two parts of an assembly, or of a 3MF or STEP file |
+| `no_collisions` | `true`: no two parts share space. `{"except": [["lid", "gasket"]]}` for pairs that are meant to |
 | `matches` | `{"file": "scan.ply", "within": 0.3, "align": true, "units": "m"}`, also with `percent` and `allow_unscanned`: a scan or another model, relative to the spec's folder |
 
 A value is a number, `[lowest, highest]`, `{"min": 1}`, `{"max": 9}` or `{"is": 5, "tolerance": 0.02}`. Unknown entries are refused, so that a typing mistake can't pass as a check.

@@ -242,3 +242,21 @@ def test_check_between_the_parts_of_a_file(tmp_path, capsys):
     capsys.readouterr()
     a.export(tmp_path/"one.stl")
     assert main(["check", str(tmp_path/"one.stl"), str(tmp_path/"s.json")]) == 2
+
+
+def test_the_mcp_tool(root):
+    from cdcad.cli import execute, parser
+    from cdcad.mcp import TOOLS, Server
+    server = Server(parser(), execute)
+    ask = lambda action, **more: json.loads(server.call("cdcad_project", {"action": action, "directory": str(root), **more})[0]["text"])
+    assert "cdcad_project" in {t["name"] for t in TOOLS}
+    ticket = ask("claim", parts=["box"], **{"as": "ann", "for": "a hole"})["ticket"]
+    assert ask("status")["held"][0]["for"] == "a hole" and not ask("claim", parts=["box", "lid"])["granted"]
+    done = ask("modify", parts=["box"], edits=["add hole on=top at=10,10 diameter=4 through"], ticket=ticket)
+    assert done["parts"] == ["box"] and ask("features", parts=["box"])["features"][0]["kind"] == "hole"
+    assert ask("verify", parts=["box"], make=True)["ok"] and ask("verify")["ok"]
+    assert ask("report", parts=["lid"], result="pass", version=ask("status")["checks"]["lid"]["version"], **{"as": "bob"})["ok"]
+    assert list(ask("ready")["open"]) == ["both"] and ask("watch", since=1, parts=["box"])["events"]
+    assert ask("release", ticket=ticket)["released"]
+    with pytest.raises(cad.CADError, match="one part"):
+        ask("modify", parts=["box", "lid"])

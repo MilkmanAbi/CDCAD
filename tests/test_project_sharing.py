@@ -223,3 +223,14 @@ sys.exit('sqlite3' in sys.modules)"""
     process.communicate(timeout=60)
     assert process.returncode == 0 and not (root/".cdcad/team.db").exists()
     assert json.loads((root/"project.json").read_text())["params"]["span"] == 71
+
+
+def test_the_newest_edit_is_known_without_listing_the_history(root, monkeypatch):
+    run("project", "set", root, "/params/span", "70")
+    newest = store.history_ids(root)[-1]
+    listed = []
+    monkeypatch.setattr(store, "history_ids", lambda r, real=store.history_ids: listed.append(1) or real(r))
+    assert store.snapshot(root)[1] == newest and not listed
+    (root/".cdcad/commit.lock").write_bytes(b"\xff nonsense")  # damaged, or a project copied without it
+    assert store.snapshot(root)[1] == newest and listed == [1]
+    assert store.snapshot(root)[1] == newest and listed == [1]

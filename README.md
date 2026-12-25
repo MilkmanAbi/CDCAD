@@ -232,6 +232,20 @@ cdcad project restore demo last   # takes that edit back
 
 Every edit saves a snapshot, so `project history` lists them and `project restore` goes back to one. [PROJECTS.md](https://github.com/MilkmanAbi/CDCAD/blob/main/PROJECTS.md) has the rest.
 
+### Several agents at once
+
+A project can have many hands on it. Agents on different parts work side by side; for the same part there's a queue:
+
+```sh
+cdcad project claim demo arch --as builder-1 --wait 60    # the part, or a place in line; gives a ticket
+cdcad project modify demo arch --edit "add hole on=front at=3,10 diameter=3 through" --ticket arch-1
+cdcad project release demo --ticket arch-1                # next, please
+cdcad project watch demo --check --wait 8h                # meanwhile: re-check every change against its spec
+cdcad project ready demo                                  # does every part and assembly pass, as it is right now?
+```
+
+A crashed or forgotten agent loses its claim when somebody else needs the part, and can't overwrite newer work afterwards. A check result counts only for the exact version it was made on, and an assembly's spec can demand that no two parts collide. Working alone, you never see any of this and it costs nothing.
+
 ## From scripts and coding assistants
 
 Commands exit 0 on success, or 2 with a JSON error on stderr that usually carries a `hint` ("Did you mean 'cylinder'?"), so any language can drive it. A recipe can come in on stdin (`cdcad build -`). Each `cdcad` call imports numpy, scipy and the rest, which takes half a second or more, so put a sequence of commands into one call:
