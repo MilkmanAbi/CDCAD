@@ -231,6 +231,7 @@ op("profiles", "trace", "Outline of what stands out in a picture: a logo, a scan
     "threshold": ({"type": "number", "minimum": 0, "maximum": 1}, "Brightness between object and background", "automatic"),
     "invert": (BOOL, "Trace the background's side instead", False), "holes": (BOOL, "Keep holes in the shape", True),
     "largest": (BOOL, "Keep only the largest piece", False),
+    "regular": (BOOL, "Make outlines that are circles, slots or (rounded) rectangles to within a pixel exact", False),
     "min_area": (NONNEG, "Ignore specks smaller than this area", "0.02% of the largest shape"),
     "blur": ({"type": "number", "minimum": 0, "maximum": 50}, "Smoothing before tracing, in pixels", 1),
     "tolerance": (NONNEG, "Largest deviation when points are thinned out", "about a third of a pixel"),

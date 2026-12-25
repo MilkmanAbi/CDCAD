@@ -5,7 +5,7 @@
 pip install cdcad
 ```
 
-CDCAD is a small command-line tool that changes existing STL files and builds new ones from numbers, formulas, drawings and images. You describe the part in a JSON file, an SVG, a grayscale picture or a bit of Python, and it writes the mesh and tells you whether that mesh is a closed solid. The name is short for CLI-driven CAD.
+CDCAD is a small command-line tool that changes existing STL files and builds new ones from numbers, formulas, drawings, photos and 3D scans. You describe the part in a JSON file, an SVG, a picture or a bit of Python, and it writes the mesh and tells you whether that mesh is a closed solid. The name is short for CLI-driven CAD.
 
 ```sh
 cdcad make box --size 40 25 6 -o block.stl
@@ -14,6 +14,35 @@ cdcad render examples/gyroid.json -o gyroid.png       # look at it first, no vie
 ```
 
 ![Example recipes rendered by cdcad render](https://raw.githubusercontent.com/MilkmanAbi/CDCAD/main/gallery.png)
+
+## From a photo or a scan to G-code
+
+Most of the work on a part happens before and after the modelling: getting the thing off a photo or out of a scan, cleaning it up, checking that it is what was asked for, and preparing the print. CDCAD does that part in one go. This takes a photo of a plate lying on a sheet of paper, straightens it, cuts the plate out without its shadow, turns the outline into exact circles and slots, resizes a hole, adds a boss, checks the result against a written spec, draws it, and slices it:
+
+```sh
+cd examples/photo-to-print
+cdcad run steps.txt        # about five seconds
+```
+
+The lines in `steps.txt` are ordinary commands, and each one works on its own:
+
+```sh
+cdcad cutout photo.jpg -o cut.png --sheet a4 --preview check.png     # background and shadow gone, true scale
+cdcad trace cut.png --thickness 6 --regular -o blank.stl             # reports "circle", 11.70 across, and so on
+cdcad modify blank.stl --edit "hole1 diameter=10" -o part.stl
+cdcad check part.stl spec.json                                       # every line: pass, fail or not measured
+cdcad slice part.stl --bed 220 220 250 --material PETG -o part.gcode
+```
+
+A 3D scan starts like this instead:
+
+```sh
+cdcad scan desk.ply --from m                                         # what's in it, and the sizes of its faces and holes
+cdcad scan desk.ply --from m -o part.stl --points clean.ply          # a closed solid, upright, without the table
+cdcad check model.stl --against clean.ply --align --within 0.3       # how well a model you made fits the scan
+```
+
+`cutout` needs `pip install "cdcad[photo]"` and, to find the object by itself, one download with `cdcad cutout --get-model small`. `slice` drives an OrcaSlicer, Bambu Studio or PrusaSlicer you have installed, then reads the G-code back and refuses it when it leaves the bed or doesn't match the model. Nothing is ever sent to a printer.
 
 ## What it's for
 
@@ -50,9 +79,9 @@ To understand a part before touching it, `cdcad views part.stl --text` describes
 
 It isn't a CAD system and doesn't try to compete with one. If you want parametric CAD in Python, look at CadQuery or build123d. CDCAD has no sketch constraints, no feature tree, and only a small preview page as a GUI. It has fillets and chamfers, on profiles and on solids, and an optional exact kernel for the solids a recipe builds from primitives. Everything else works on triangle meshes, where a curve is a polygon with as many sides as you ask for. It writes STEP so that a result can be opened in another CAD program, and with the exact kernel it reads STEP too.
 
-It doesn't design anything for you either. There's no machine learning in it, no network access and no "describe what you want" mode. It does what the recipe says.
+It doesn't design anything for you either. There's no "describe what you want" mode: it does what the recipe says. The one place with machine learning is `cdcad cutout`, where a small network finds the object in a photo. It runs on your computer, and `--get-model` is the only thing in CDCAD that downloads anything.
 
-It doesn't judge printability. It checks that a mesh is watertight and has a positive volume, and it can check sizes, volumes, masses and the fit on a build plate if you ask. `cdcad inside` measures how thin the walls get; overhangs and supports are for you to look at.
+It doesn't promise that a print will work. It checks that a mesh is watertight and has a positive volume, `cdcad check` compares sizes, holes, walls and the fit on the build plate with a spec, and `cdcad gcode` finds G-code that can't be right. Overhangs, supports and whether it sticks are for you to look at.
 
 ## Install
 
@@ -186,7 +215,7 @@ A photo of a flat part becomes an outline at its true size. Lay the part on a sh
 cdcad trace examples/bracket-photo.jpg --sheet a4 -o bracket.json --preview check.png
 ```
 
-The paper gives the scale and corrects the slant. Logos and scans work with `--width` or `--dpi`. CDCAD doesn't guess depth from photos.
+The paper gives the scale and corrects the slant. Logos and scans work with `--width` or `--dpi`. When the background is anything but plain, or the part throws a shadow, run `cdcad cutout` first. CDCAD doesn't guess depth from photos; for that, scan the part.
 
 ## Projects
 
@@ -224,6 +253,7 @@ For assistants, `cdcad guide` prints a one-page manual, and the loop that works 
 - DXF input handles lines, arcs, circles, ellipses, splines and polylines in the XY plane. Open or dangling contours are rejected rather than repaired.
 - The exact kernel is optional (`pip install cdcad[brep]`). It covers primitives, extrusions of plain profiles, booleans, mirror, cut, transforms, and fillets and chamfers. Any other solid is a mesh, and its fillets are morphed facets, not exact faces.
 - The tests run in CI on Linux, macOS (Intel and Apple Silicon) and Windows, with Python 3.11, 3.13 and 3.14, both with and without the optional kernel. [TEST_RESULTS.md](https://github.com/MilkmanAbi/CDCAD/blob/main/TEST_RESULTS.md) has the notes from local runs.
+- A scan knows only what the scanner saw. `cdcad scan` closes the rest smoothly and says where, and its edges come out slightly rounded. For an exact part, rebuild it from the measured sizes.
 - A valid mesh isn't a good print. The checks are about the mesh, not about any printer.
 
 ## More
@@ -231,3 +261,28 @@ For assistants, `cdcad guide` prints a one-page manual, and the loop that works 
 [REFERENCE.md](https://github.com/MilkmanAbi/CDCAD/blob/main/REFERENCE.md) covers every command, flag and file format. `cdcad describe`, `cdcad schema` and `cdcad capabilities` print the supported operations straight from the code. Changes are in [CHANGELOG.md](https://github.com/MilkmanAbi/CDCAD/blob/main/CHANGELOG.md). Tests are `python -m pytest` and take a couple of minutes.
 
 CDCAD is licensed under the GPL v3. See [LICENSE](https://github.com/MilkmanAbi/CDCAD/blob/main/LICENSE). The bundled DejaVu Sans font (a subset, in `cdcad/fonts`) has its own permissive licence next to it.
+
+## Credits
+
+CDCAD stands on other people's work. None of the code below is copied into this repository; pip installs it, or you do.
+
+| Used for | Project | Licence |
+|---|---|---|
+| Numbers, geometry, fitting | [NumPy](https://numpy.org), [SciPy](https://scipy.org), [Shapely](https://github.com/shapely/shapely) (with GEOS, LGPL-2.1), [NetworkX](https://networkx.org) | BSD-3-Clause |
+| Meshes | [trimesh](https://github.com/mikedh/trimesh), [fast-simplification](https://github.com/pyvista/fast-simplification) | MIT |
+| Solid booleans | [Manifold](https://github.com/elalish/manifold) | Apache-2.0 |
+| Triangulation | [mapbox-earcut](https://github.com/skogler/mapbox_earcut_python) | ISC |
+| Drawings, fonts, schemas | [ezdxf](https://ezdxf.mozman.at), [svgelements](https://github.com/meerk40t/svgelements), [fontTools](https://github.com/fonttools/fonttools), [jsonschema](https://github.com/python-jsonschema/jsonschema) | MIT |
+| Pictures | [Pillow](https://python-pillow.org) | MIT-CMU |
+| Exact solids, optional | [Open CASCADE](https://dev.opencascade.org) through [cadquery-ocp](https://github.com/CadQuery/OCP) | LGPL-2.1 with exception; Apache-2.0 |
+| Photos, optional | [OpenCV](https://opencv.org), with its GrabCut | Apache-2.0 |
+| LAS scans, optional | [laspy](https://github.com/laspy/laspy) | BSD-2-Clause |
+
+The networks that `cdcad cutout --get-model` downloads, which are not part of CDCAD:
+
+| Model | From | Licence |
+|---|---|---|
+| `small` | U²-Net (u2netp), [Qin et al. 2020](https://github.com/xuebinqin/U-2-Net) | Apache-2.0 |
+| `large` | IS-Net, [Qin et al. 2022](https://github.com/xuebinqin/DIS) | Apache-2.0 |
+
+Both come as the ONNX files published by [rembg](https://github.com/danielgatis/rembg) (MIT), whose way of preparing pictures for them CDCAD follows. The slicers are separate programs that CDCAD starts: [OrcaSlicer](https://github.com/SoftFever/OrcaSlicer), [Bambu Studio](https://github.com/bambulab/BambuStudio) and [PrusaSlicer](https://github.com/prusa3d/PrusaSlicer), all AGPL-3.0. The idea of closing scans with a Poisson equation is from [Kazhdan, Bolitho and Hoppe 2006](https://hhoppe.com/proj/poissonrecon/).

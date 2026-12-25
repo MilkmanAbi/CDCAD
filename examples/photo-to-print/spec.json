@@ -1,0 +1,5 @@
+{"tolerance": 0.3, "size": [80, 45, 11], "pieces": 1, "cavities": 0, "wall": {"min": 2},
+ "features": [{"name": "bore", "kind": "hole", "diameter": {"is": 10, "tolerance": 0.05}, "axis": "z", "through": true},
+              {"name": "slot", "kind": "slot", "axis": "z", "through": true},
+              {"name": "boss", "kind": "boss", "diameter": 12, "height": 5}],
+ "fits": [220, 220, 250]}

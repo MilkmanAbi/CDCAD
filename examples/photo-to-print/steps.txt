@@ -1,0 +1,7 @@
+# From a photo of a plate on A4 paper to G-code. Once: cdcad cutout --get-model small. Then: cdcad run steps.txt
+cutout photo.jpg -o cut.png --sheet a4 --preview check.png --force
+trace cut.png --thickness 6 --regular -o blank.stl --force
+modify blank.stl --edit "hole1 diameter=10" --edit "add boss on=top at=20,8 diameter=12 height=5" -o part.stl --force
+check part.stl spec.json
+render part.stl -o part.png --force
+slice part.stl --bed 220 220 250 --material PETG -o part.gcode --force

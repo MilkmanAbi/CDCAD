@@ -90,7 +90,7 @@ def test_a_sheet_gives_the_scale_and_shadows_stay_out(tmp_path, capsys, monkeypa
     Image.fromarray(np.clip(picture + np.random.default_rng(1).normal(0, 2, (450, 600, 3)), 0, 255).astype(np.uint8)).save(tmp_path/"photo.png")
     code, report = run(capsys, "cutout", tmp_path/"photo.png", "-o", tmp_path/"cut.png", "--sheet", "148x105")
     assert code == 0 and report["size_mm"] == pytest.approx([60, 36], abs=0.8) and len(report["corners"]) == 4
-    code, report = run(capsys, "trace", tmp_path/"cut.png", "--dpi", report["dpi"], "-o", tmp_path/"part.svg")
+    code, report = run(capsys, "trace", tmp_path/"cut.png", "-o", tmp_path/"part.svg")
     assert code == 0 and report["size"] == pytest.approx([60, 36], abs=0.4) and report["area"] == pytest.approx(AREA, rel=0.02)
 
 
@@ -122,6 +122,31 @@ def test_a_picture_that_is_cut_out_already_is_named(tmp_path, capsys):
     Image.fromarray(image).save(tmp_path/"a.png")
     code, report = run(capsys, "cutout", tmp_path/"a.png", "-o", tmp_path/"b.png")
     assert code == 2 and "already" in report["error"]
+
+
+def test_the_shipped_example_up_to_the_slicer(tmp_path, monkeypatch, capsys):
+    from pathlib import Path
+    import shutil
+    folder = Path(__file__).resolve().parent.parent/"examples"/"photo-to-print"
+    shutil.copytree(folder, tmp_path/"e")
+    monkeypatch.chdir(tmp_path/"e")
+    (tmp_path/"models").mkdir()
+    (tmp_path/"models"/"u2netp.onnx").write_bytes(b"")
+    monkeypatch.setenv("CDCAD_MODELS", str(tmp_path/"models"))
+
+    def likely(rgb, name, box=None):  # the plate is orange; the network sees no holes
+        orange = (rgb[:, :, 0].astype(int) - rgb[:, :, 2] > 90).astype(np.uint8)
+        return cv2.GaussianBlur(cv2.morphologyEx(orange, cv2.MORPH_CLOSE, np.ones((61, 61), np.uint8)).astype(np.float32), (0, 0), 4)
+    monkeypatch.setattr(cut, "likely", likely)
+    lines = [line for line in Path("steps.txt").read_text().splitlines() if not line.startswith("slice")]
+    assert len(lines) == 6
+    Path("steps.txt").write_text("\n".join(lines))
+    code = main(["run", "steps.txt"])
+    reports = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert code == 0 and [r["ok"] for r in reports] == [True]*5
+    shapes = {s["shape"]: s for s in reports[1]["result"]["regular"]}
+    assert shapes["rectangle"]["size"] == pytest.approx([80, 45], abs=0.3) and shapes["circle"]["diameter"] == pytest.approx(12, abs=0.4)
+    assert reports[3]["result"]["failed"] == 0
 
 
 def test_the_download_is_checked_and_kept(tmp_path, capsys, monkeypatch):
