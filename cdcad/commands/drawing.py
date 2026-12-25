@@ -75,7 +75,10 @@ def layers(args):
             raise CADError("--drawing-units is for DXF; an SVG carries its own size")
         if not args.no_outlines:
             base["outlines"] = True
-        shapes = list(svg_shapes(file, not args.no_outlines))
+        left_out = []
+        shapes = list(svg_shapes(file, not args.no_outlines, left_out))
+        if left_out:
+            notes.append(f"{len(left_out)} open line{'s' if len(left_out) > 1 else ''} left out; only closed shapes can become solid")
         colours = list(dict.fromkeys(colour for _, colour, _ in shapes))
         names = list(dict.fromkeys(name for found, _, _ in shapes for name in found))
         known = names + colours

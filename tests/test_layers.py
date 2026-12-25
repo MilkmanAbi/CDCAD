@@ -64,3 +64,16 @@ def test_mistakes(run):
 
 def test_extrude_says_when_the_unit_disagrees(run):
     assert "in" in run("extrude", "a.dxf", "--select", "OUTLINE", "--height", 3, "-o", "b.stl")[1]["notes"][0]
+
+
+def test_nested_lines_are_holes_and_open_ones_are_reported(run, tmp_path):
+    (tmp_path/"l.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" width="80mm" height="50mm" viewBox="0 0 80 50"><g fill="none" stroke="red">'
+                                  '<rect width="80" height="50"/><circle cx="20" cy="20" r="8"/><path d="M1 1 L4 4"/></g></svg>')
+    code, result = run("layers", "l.svg", "-o", "l.stl", "--layer", "red=3")
+    assert result["exports"][0]["volume"] == pytest.approx(3*(4000 - math.pi*64), rel=1e-3) and "1 open line" in result["notes"][0]
+
+
+def test_svg_use_is_followed(run, tmp_path):
+    (tmp_path/"u.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="80mm" height="50mm" '
+                                  'viewBox="0 0 80 50"><defs><rect id="d" width="10" height="10"/></defs><use xlink:href="#d" x="5" y="5"/><use xlink:href="#d" x="30" y="5"/></svg>')
+    assert run("extrude", "u.svg", "--height", 1, "-o", "u.stl")[1]["exports"][0]["volume"] == pytest.approx(200, rel=1e-4)

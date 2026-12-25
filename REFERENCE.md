@@ -136,7 +136,7 @@ A channel is a round passage through model points, with bends of radius `bend` a
 
 `hollow` works on any closed solid, also an STL. Walls keep their thickness around every hole and pocket, not just the outside. It is computed on a grid of a third of the wall thickness: flat walls come out exact, curved ones within a few percent, and it refuses walls too thin for the size of the part. In a recipe, `"result": "core"` returns the space inside instead, so that you can intersect it with any `implicit` lattice and union that with the shell. Fine lattices make large files: a 120 x 70 x 95 mm part with 12 mm cells has a million triangles.
 
-`inside` lists closed cavities, which trap resin or powder, and measures the wall straight in from evenly spread points of the surface. A thin spot smaller than the spacing of those points can be missed. `section` cuts at a plane and gives the size, centre and area of each piece of material and each opening, with the diameter of round ones.
+`inside` lists closed cavities, which trap resin or powder, and measures the wall straight in from evenly spread points of the surface. A thin spot smaller than the spacing of those points can be missed. After `hollow` it can also find thin webs between two parts of the hollow space, and places where the part was already thinner than the wall. `section` cuts at a plane and gives the size, centre and area of each piece of material and each opening, with the diameter of round ones.
 
 ## Trace a picture
 

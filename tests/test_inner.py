@@ -120,3 +120,29 @@ def test_commands(tmp_path, capsys):
     assert code and "--cell" in result["error"]
     code, result = run(capsys, "section", source, "--z", 40)
     assert code and "spans z" in result["hint"]
+
+
+def test_open_face_must_look_into_the_open():
+    slot = trimesh.creation.box([3, 50, 14])
+    slot.apply_translation([0, 0, 5])
+    slotted = boolean("difference", [block(), slot])
+    from cdcad.features import detect
+    inner = next(f.name for f in detect(slotted).faces if f.normal[0] > 0.9 and abs(f.middle[0] + 1.5) < 1e-6)
+    with pytest.raises(CADError, match="stands in front"):
+        hollow(slotted, 2, [inner])
+    assert hollow(slotted, 2, ["bottom"]).is_volume
+
+
+def test_messages_use_the_unit_of_the_recipe(tmp_path):
+    recipe = {"version": 1, "units": "cm", "solids": {"block": {"op": "box", "size": [6, 4, 2]}, "part": {"op": "modify", "input": "block", "edits": [
+        {"add": "channel", "path": [[-3, 1.6, 0], [3, 1.6, 0]], "diameter": 0.4}]}}, "exports": [{"solid": "part", "path": "part.stl"}]}
+    engine = Engine(resolve_recipe(recipe), tmp_path)
+    engine.get("solids", "part")
+    assert "0.2 cm" in engine.notes[0]
+
+
+@pytest.mark.parametrize("axis, at, area", [("x", 5, 40*20 - 36*16), ("y", 5, 60*20 - 56*16), ("z", 5, 60*40 - 56*36)])
+def test_section_of_a_hollow_part(tmp_path, capsys, axis, at, area):
+    hollow(block(), 2).export(tmp_path/"h.stl")
+    result = run(capsys, "section", tmp_path/"h.stl", f"--{axis}", at)[1]
+    assert result["area"] == pytest.approx(area, rel=2e-3) and len(result["pieces"][0]["openings"]) == 1

@@ -229,7 +229,8 @@ def svg_bytes(geom):
 def section_mesh(args):
     import numpy as np
     from shapely.geometry import Polygon
-    from .._profiles import loops_fill, polygons
+    from shapely.ops import unary_union
+    from .._profiles import loops_fill, polygonal, polygons
     from .view import load_subject
 
     if args.output and Path(args.output).exists() and not args.force:
@@ -239,11 +240,23 @@ def section_mesh(args):
     at = float(millimetres(getattr(args, axis), args.units))
     mesh, _ = load_subject(args.input, part=args.part)
     across, up = [(1, 2), (0, 2), (0, 1)][index]
-    section = mesh.section(plane_origin=np.eye(3)[index]*at, plane_normal=np.eye(3)[index])
-    if section is None:
+    geom, inside = None, mesh.bounds[0, index] < at < mesh.bounds[1, index]
+    if mesh.is_volume and inside:  # exact, however intricate the inside is
+        from ..mesh import to_manifold
+        turned = mesh.copy()
+        turned.apply_transform(np.vstack([np.column_stack([np.eye(3)[[across, up, index]], np.zeros(3)]), [0, 0, 0, 1]]))
+        if turned.volume < 0:  # for y, that order of axes is a mirror image
+            turned.invert()
+        rings = [Polygon(ring) for ring in to_manifold(turned).slice(at).to_polygons() if len(ring) > 2]
+        rings = [(ring.exterior.is_ccw, ring if ring.is_valid else ring.buffer(0)) for ring in rings]  # a ring may touch itself
+        geom = polygonal(unary_union([ring for solid, ring in rings if solid]).difference(unary_union([ring for solid, ring in rings if not solid])))
+    else:
+        section = mesh.section(plane_origin=np.eye(3)[index]*at, plane_normal=np.eye(3)[index]) if inside else None
+        loops = [loop[:, [across, up]] for loop in section.discrete] if section else []
+        geom = loops_fill(loops) if loops else None
+    if geom is None:
         lo, hi = mesh.bounds[:, index]
         raise CADError("Plane does not intersect mesh", hint=f"the model spans {axis} from {lo:.6g} to {hi:.6g} mm")
-    geom = loops_fill([loop[:, [across, up]] for loop in section.discrete])
 
     def measured(ring):
         outline = Polygon(ring)

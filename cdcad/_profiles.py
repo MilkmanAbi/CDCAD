@@ -121,11 +121,11 @@ def _colour(value):
     return None if getattr(value, "value", None) is None else f"#{value.red:02x}{value.green:02x}{value.blue:02x}"
 
 
-def svg_shapes(file, outlines=False):
+def svg_shapes(file, outlines=False, left_out=None):
     """(names, colour, element) of the visible shapes that enclose an area. The names are the shape's
     own id and the ids and Inkscape layer names of the groups around it. Shapes drawn only as a line
-    count when ``outlines`` is set and they are closed."""
-    from svgelements import SVG, Group, Shape, Path as SVGPath
+    count when ``outlines`` is set and they are closed; the open ones are added to ``left_out``."""
+    from svgelements import SVG, Group, Shape, Use, Path as SVGPath
     label = "{http://www.inkscape.org/namespaces/inkscape}label"
 
     def walk(element, names):
@@ -133,7 +133,7 @@ def svg_shapes(file, outlines=False):
         # Values are inherited, so an id or label counts only where it is the element's own.
         own = [v for v in (values.get("attributes", {}).get("id"), values.get("attributes", {}).get(label)) if v]
         names = names + [v for v in own if v not in names]
-        if isinstance(element, Group):
+        if isinstance(element, (Group, Use)):
             for child in element:
                 yield from walk(child, names)
         elif isinstance(element, Shape):
@@ -145,6 +145,8 @@ def svg_shapes(file, outlines=False):
                 path = SVGPath(element)
                 if all(abs(sub.first_point - sub.current_point) < 1e-6 for sub in map(SVGPath, path.as_subpaths())):
                     colour = _colour(element.stroke)
+                elif left_out is not None and _colour(element.stroke):
+                    left_out.append(names)
             if colour is not None:
                 yield names, colour, element
     yield from walk(SVG.parse(str(file), reify=True, ppi=96), [])
@@ -159,7 +161,7 @@ def read_svg(file, node):
         colours = {None}
     if None in colours:
         raise CADError(f"Unknown colour in {node['colors']}", hint="write #ff0000 or a name such as red")
-    found, seen, ids, geometries = set(), set(), set(), []
+    found, seen, ids, geometries, lines = set(), set(), set(), [], []
     for names, colour, element in svg_shapes(file, node.get("outlines", False)):
         ids.update(names)
         seen.add(colour)
@@ -171,7 +173,13 @@ def read_svg(file, node):
             raise CADError(f"Unsupported SVG fill rule: {rule}")
         geometry = svg_path_geometry(SVGPath(element), node.get("step", .5), rule=rule, implicit_close=True)
         if geometry is not None:
-            geometries.append(geometry)
+            (geometries if _colour(element.fill) else lines).append(geometry)
+    # A line inside another line is the edge of a hole, as in a DXF; filled shapes simply add up.
+    if lines:
+        nested = None
+        for line in lines:
+            nested = line if nested is None else nested.symmetric_difference(line)
+        geometries.append(nested)
     if selected - ids:
         missing, ids = sorted(selected-ids), sorted(ids)
         raise CADError(f"SVG filled shape IDs not found: {missing}",

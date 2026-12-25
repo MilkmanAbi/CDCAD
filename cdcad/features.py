@@ -466,9 +466,9 @@ def _tidy(body, tolerance):
 
 
 class _Editor:
-    def __init__(self, mesh):
+    def __init__(self, mesh, unit="mm"):
         from .mesh import to_manifold
-        self.found = detect(mesh)
+        self.found, self.unit = detect(mesh), unit
         self.start = self.body = to_manifold(mesh)
         self.fine = self.found.fine
 
@@ -862,11 +862,11 @@ class _Editor:
             raise CADError(f"{item.name} is removed, so {', '.join(sorted(given - {'remove'}))} has no meaning")
 
 
-def modify(mesh, edits, notes=None, profiles=None):
+def modify(mesh, edits, notes=None, profiles=None, unit="mm"):
     """The mesh with ``edits`` applied (see the ``modify`` operation). ``profiles`` holds the 2D
     shapes that new features refer to by name."""
     from .mesh import from_manifold, separate_corners
-    body, remarks = _Editor(mesh).run(edits, profiles)
+    body, remarks = _Editor(mesh, unit).run(edits, profiles)
     if notes is not None:
         notes.extend(remarks)
     return mesh.copy() if body is None else separate_corners(from_manifold(body, "edited solid"))

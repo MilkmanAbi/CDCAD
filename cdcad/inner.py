@@ -153,7 +153,7 @@ def _face_named(found, name):
     return face
 
 
-def hollow(mesh, wall, open_faces=(), fill=None, resolution=None, core=False, notes=None):
+def hollow(mesh, wall, open_faces=(), fill=None, resolution=None, core=False, notes=None, unit="mm"):
     """``mesh`` with its inside taken out, leaving ``wall`` everywhere except at ``open_faces``.
     ``fill`` = {pattern, cell, thickness} leaves a lattice inside. ``core`` returns what is taken out."""
     import manifold3d
@@ -172,8 +172,8 @@ def hollow(mesh, wall, open_faces=(), fill=None, resolution=None, core=False, no
     finest = float((np.prod(size + 4*wall)/MAX_NODES)**(1/3))
     step = resolution or max(thin/(2.5 if fill else 3), finest)
     if step > thin/2:
-        needed = f"the finest step for a part of this size is {finest:.3g}" if not resolution or finest > thin/2 else f"use resolution {thin/3:.3g}"
-        raise CADError(f"A step of {step:.3g} is too coarse for {thin:g} thick walls", hint=f"{needed}; thin walls in a large part need "
+        needed = f"the finest step for a part of this size is {finest:.3g} {unit}" if not resolution or finest > thin/2 else f"use resolution {thin/3:.3g}"
+        raise CADError(f"A step of {step:.3g} {unit} is too coarse for walls of {thin:g} {unit}", hint=f"{needed}; thin walls in a large part need "
                        "a thicker wall, or a smaller piece at a time")
     if step < finest*0.999:
         raise CADError(f"A resolution of {resolution:g} is too fine for a part of this size", hint=f"use {finest:.3g} or more")
@@ -182,7 +182,14 @@ def hollow(mesh, wall, open_faces=(), fill=None, resolution=None, core=False, no
     for name in open_faces:
         face = _face_named(editor.found, name)
         largest = face.faces[int(np.argmax(mesh.area_faces[face.faces]))]
+        before = editor.body
         editor.push(face.normal, face.offset, mesh.triangles_center[largest], beyond)
+        ahead, nudge = editor.body - before, 20*editor.fine
+        # With material in front of the face or beside it, the cavity would run on into that.
+        for side in (np.zeros(3), *_basis(face.normal), *(-v for v in _basis(face.normal))):
+            if (ahead.translate((nudge*(face.normal + side)).tolist()) ^ body).volume() > 1e-9*abs(body.volume()):
+                raise CADError(f"{name} cannot be left open: other material stands in front of it or beside it",
+                               hint="open an outer face, or hollow the part closed and cut an opening with modify (add pocket or hole)")
     outer = from_manifold(editor.body)
     triangles = outer.triangles.view(np.ndarray)
     origin = outer.bounds[0] - 2.37*step
@@ -210,7 +217,7 @@ def hollow(mesh, wall, open_faces=(), fill=None, resolution=None, core=False, no
         field.ravel()[band] = surface.distance(origin + step*np.column_stack(np.unravel_index(band, shape))) - wall
     del distance, clear, label, flat, spots
     if not (field > 0).any():
-        raise CADError(f"There is no room inside for walls of {wall:g}", hint="use a thinner wall")
+        raise CADError(f"There is no room inside for walls of {wall:g} {unit}", hint="use a thinner wall")
     if fill:
         room = np.argwhere(field > -2*step)
         value, slope = _gyroid(origin + step*room, fill["cell"])
@@ -223,7 +230,7 @@ def hollow(mesh, wall, open_faces=(), fill=None, resolution=None, core=False, no
     cavity = to_manifold(trimesh.Trimesh(vertices, faces, process=False)).simplify((0.04 if fill else 0.01)*thin)
     rooms = [p for p in cavity.decompose() if p.volume() > (2*step)**3]
     if not rooms:
-        raise CADError(f"There is no room inside for walls of {wall:g}", hint="use a thinner wall")
+        raise CADError(f"There is no room inside for walls of {wall:g} {unit}", hint="use a thinner wall")
     cavity = manifold3d.Manifold.compose(rooms)
     measured = float(surface.distance(np.asarray(cavity.to_mesh().vert_properties)[:, :3]).min())
     if measured < 0.95*wall:
@@ -252,7 +259,7 @@ def _gyroid(points, cell):
 
 # ---- channels
 
-def _route(points, bend, width):
+def _route(points, bend, width, unit="mm"):
     """Centre points and directions along straight runs joined by arcs of radius ``bend``."""
     points = np.asarray(points, dtype=float)
     runs = np.diff(points, axis=0)
@@ -267,7 +274,7 @@ def _route(points, bend, width):
     used[1:-1] = bend*np.tan(turns/2)
     for i, length in enumerate(lengths):
         if used[i] + used[i + 1] > length + 1e-9:
-            raise CADError(f"A bend of {bend:g} does not fit between points {i + 1} and {i + 2} of the path, which are {length:.4g} apart",
+            raise CADError(f"A bend of {bend:g} {unit} does not fit between points {i + 1} and {i + 2} of the path, which are {length:.4g} {unit} apart",
                            hint=f"use bend={bend*length/(used[i] + used[i + 1])*0.99:.3g} or less" +
                            (", or bend=0 for sharp corners" if bend*length/(used[i] + used[i + 1]) < width/2 else ""))
     centres, along = [points[0]], [ways[0]]
@@ -300,7 +307,7 @@ def _tube(centres, along, diameter):
     return to_manifold(stack_solid([ring], layers))
 
 
-def channel(body, edit, fine, notes):
+def channel(body, edit, fine, notes, unit="mm"):
     """The tool that cuts a round passage along ``edit['path']`` through ``body``."""
     import manifold3d
     from .mesh import from_manifold
@@ -308,7 +315,7 @@ def channel(body, edit, fine, notes):
     bend = edit.get("bend", width)
     if 0 < bend < width/2:
         raise CADError(f"A channel {width:g} wide cannot follow a bend of {bend:g}", hint=f"use at least {width/2:g}, or 0 for sharp corners")
-    centres, along = _route(points, bend, width)  # checks the path as it was given
+    centres, along = _route(points, bend, width, unit)  # checks the path as it was given
     mesh = from_manifold(body)
     triangles = mesh.triangles.view(np.ndarray)
     # An end on the surface is drawn out, so that it opens fully on a slope or a curve as well,
@@ -340,12 +347,12 @@ def channel(body, edit, fine, notes):
         if not any(is_open and np.linalg.norm(corners - point, axis=1).min() < 0.75*width for point, is_open in ends):
             crossed = True
             if not edit.get("overhang"):
-                raise CADError(f"The channel breaks out of the material around {_numbers((corners.min(axis=0) + corners.max(axis=0))/2)}, away from its ends",
+                raise CADError(f"The channel breaks out of the material around {_numbers((corners.min(axis=0) + corners.max(axis=0))/2)} {unit}, away from its ends",
                                hint="move the path or make the channel thinner; if it is meant to cross an opening there, add overhang")
     if crossed:
         notes.append("the channel crosses another opening on its way")
     else:
-        _beside(triangles, mesh, centres, ends, width, notes)
+        _beside(triangles, mesh, centres, ends, width, notes, unit)
     return tool
 
 
@@ -360,7 +367,7 @@ def pieces(body):
     return sum(part.volume() > 1e-9*abs(body.volume()) for part in body.decompose())
 
 
-def _beside(triangles, mesh, centres, ends, width, notes):
+def _beside(triangles, mesh, centres, ends, width, notes, unit):
     """Note the thinnest wall around a channel, measured from its own wall."""
     run = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(centres, axis=0), axis=1))])
     at = np.linspace(0, run[-1], 200)
@@ -385,7 +392,7 @@ def _beside(triangles, mesh, centres, ends, width, notes):
             keep &= (away > width) & (wall < 0.9*away)
     if keep.any():
         least = np.flatnonzero(keep)[int(np.argmin(wall[keep]))]
-        notes.append(f"thinnest wall around the channel: {wall[least]:.3g} mm, at {_numbers(points[least])}")
+        notes.append(f"thinnest wall around the channel: {wall[least]:.3g} {unit}, at {_numbers(points[least])}")
 
 
 # ---- looking inside

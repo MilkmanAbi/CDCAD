@@ -63,7 +63,7 @@ class Frame:
 class Adder:
     def __init__(self, editor, pushed, profiles):
         self.editor, self.found, self.fine = editor, editor.found, editor.fine
-        self.pushed, self.profiles = pushed, profiles or {}
+        self.pushed, self.profiles, self.unit = pushed, profiles or {}, editor.unit
         self.vertices = self.found.mesh.vertices.view(np.ndarray)
         self.reach = 2.5*self.found.scale
 
@@ -76,7 +76,7 @@ class Adder:
             from .inner import channel
             if set(edit) & {"on", "at", "circle", "count", "grid", "step", "start", "rotate"}:
                 raise CADError("A channel is placed by its path alone", hint="path=X,Y,Z;X,Y,Z;... in model coordinates")
-            self.subtract(edit, [channel(self.editor.body, edit, self.fine, notes)], notes)
+            self.subtract(edit, [channel(self.editor.body, edit, self.fine, notes, self.unit)], notes)
             return
         if edit.get("direction") is not None:
             for point in self.model_points(edit):
@@ -237,11 +237,11 @@ class Adder:
         for shape, spot in zip(placed, spots):
             if region.covers(shape):
                 continue
-            where = f"{_numbers(spot)} (left, bottom)" if frame.flat else str(_numbers(frame.model(spot)[0]))
+            where = f"{_numbers(spot)} {self.unit} (left, bottom)" if frame.flat else f"{_numbers(frame.model(spot)[0])} {self.unit}"
             if not region.intersects(shape):
                 x0, y0, x1, y1 = region.bounds if not region.is_empty else (0, 0, 0, 0)
                 raise CADError(f"There is no {face.name} at {where}", hint=f"{face.name} lies within {_numbers([x0, y0])} to "
-                               f"{_numbers([x1, y1])}" if frame.flat else "pick a point on the face")
+                               f"{_numbers([x1, y1])} {self.unit} (left, bottom)" if frame.flat else "pick a point on the face")
             outside = 100*(1 - region.intersection(shape).area/shape.area)
             raise CADError(f"The new {edit['add']} at {where} reaches over the edge of {face.name} or into an opening in it "
                            f"({outside:.2g}% of it)", hint="move it or make it smaller, or allow it with overhang")
@@ -287,13 +287,13 @@ class Adder:
             # Partly over the edge of a wall behind this one, it would run on along that wall.
             whole = self.prism(shape, place, low, 0.0)
             if (self.editor.body ^ whole).volume() < 0.6*whole.volume():
-                raise CADError(f"The new {edit['add']} would end at {-low:.4g} in one place and much sooner in another, so where the wall ends is unclear",
+                raise CADError(f"The new {edit['add']} would end {-low:.4g} {self.unit} down in one place and much sooner in another, so where the wall ends is unclear",
                                hint="give depth, or through=all to go through everything")
             return low - 10*self.fine
         under = self.prism(shape, place, -depth - 20*self.fine, -depth - 10*self.fine)
         left = (self.editor.body ^ under).volume()/under.volume()
         if left < 1e-3:
-            raise CADError(f"A depth of {depth:g} goes right through: the material ends {-spans[0][0]:.4g} below the surface",
+            raise CADError(f"A depth of {depth:g} {self.unit} goes right through: the material ends {-spans[0][0]:.4g} {self.unit} below the surface",
                            hint="use through, or a smaller depth")
         return -depth
 
@@ -312,14 +312,14 @@ class Adder:
         if "counterbore" in edit:
             wide, deep = edit["counterbore"]
             if deep >= depth:
-                raise CADError(f"The counterbore is {deep:g} deep, but the hole ends at {depth:.4g}")
+                raise CADError(f"The counterbore is {deep:g} {self.unit} deep, but the hole ends at {depth:.4g} {self.unit}")
             return [self.prism(Polygon(_ring(wide)), place, -deep, above)]
         if "countersink" in edit:
             slope = math.tan(math.radians(edit.get("angle", 90)/2))
             wide, narrow = edit["countersink"], edit["diameter"]
             deep = (wide - narrow)/2/slope
             if deep >= depth:
-                raise CADError(f"The countersink is {deep:.4g} deep, but the hole ends at {depth:.4g}")
+                raise CADError(f"The countersink is {deep:.4g} {self.unit} deep, but the hole ends at {depth:.4g} {self.unit}")
             rings = [_ring(wide)]
             layers = [place(_ring(size), height) for size, height in ((narrow, -deep), (wide, 0.0), (wide, above))]
             return [to_manifold(stack_solid(rings, layers))]
@@ -389,7 +389,7 @@ class Adder:
             low = wall[0] - centre[0][1] - 10*self.fine
             if "depth" in edit:
                 if edit["depth"] > centre[0][1] - centre[0][0]:
-                    raise CADError(f"A depth of {edit['depth']:g} goes right through: the wall is {centre[0][1] - centre[0][0]:.4g} thick there",
+                    raise CADError(f"A depth of {edit['depth']:g} {self.unit} goes right through: the wall is {centre[0][1] - centre[0][0]:.4g} {self.unit} thick there",
                                    hint="use through, or a smaller depth")
                 low = -edit["depth"]
             elif any(high > wall[0] - 10*self.fine and lowest < wall[0] - 100*self.fine for lowest, high in under if (lowest, high) != wall):
