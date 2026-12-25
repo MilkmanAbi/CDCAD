@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 from ._common import CADError, EXPORT_FORMATS, UNITS, VERSION, dependency_versions, error_report
-from .commands import docs, mesh, model, project, recipe, view
+from .commands import docs, existing, mesh, model, project, recipe, view
 from .schema import PROFILE_OPS, SOLID_OPS
 
 
@@ -29,6 +29,7 @@ def parser():
     model.register(commands)
     recipe.register(commands)
     mesh.register(commands)
+    existing.register(commands)
     view.register(commands)
     docs.register(commands)
     project_commands = project.add_parser(commands)

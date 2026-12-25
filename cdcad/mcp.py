@@ -12,6 +12,7 @@ import sys
 import tempfile
 
 from ._common import VERSION, CADError, error_report
+from .catalog import FEATURE_EDIT
 
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
@@ -23,6 +24,8 @@ RECIPE_INPUT = {
     "base_dir": {"type": "string", "description": "Folder that input files in the recipe are relative to "
                                                   "(default: the recipe file's folder, or the server's directory)"},
 }
+
+BOX = {"type": "array", "items": {"type": "number"}, "minItems": 6, "maxItems": 6}
 
 TOOLS = [
     {"name": "cdcad_guide", "title": "CDCAD guide",
@@ -60,6 +63,28 @@ TOOLS = [
      "inputSchema": {"type": "object", "required": ["path"], "properties": {
          "path": {"type": "string"}, "density": {"type": "number", "exclusiveMinimum": 0},
          "bed": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}}}},
+    {"name": "cdcad_features", "title": "Find the features of a model",
+     "description": "Holes, hexes, slots, pockets, bosses and flat faces of a mesh file or recipe, each with a name, size, "
+                    "position, axis, depth and whether it goes through. Start here when changing an existing model.",
+     "inputSchema": {"type": "object", "required": ["path"], "properties": {
+         "path": {"type": "string", "description": "A mesh file, or a recipe .json"}, "solid": {"type": "string", "description": "Recipe solid (default: the first export)"}}}},
+    {"name": "cdcad_modify", "title": "Edit an existing model",
+     "description": "Resize, move, deepen or remove named features, push flat faces, and stretch a part without distorting its "
+                    "holes. Writes a new file and reports what changed. Names come from cdcad_features and refer to the input.",
+     "inputSchema": {"type": "object", "required": ["path", "output"], "properties": {
+         "path": {"type": "string", "description": "A mesh file, or a recipe .json"},
+         "output": {"type": "string", "description": "File to write (.stl, .3mf, ...)"},
+         "edits": {"type": "array", "items": FEATURE_EDIT},
+         "stretch": {"type": "object", "required": ["axis", "at", "by"], "properties": {
+             "axis": {"type": "string", "enum": ["x", "y", "z"]}, "at": {"type": "number"}, "by": {"type": "number"}}},
+         "within": {**BOX, "description": "Fail, writing nothing, if anything outside [x0, y0, z0, x1, y1, z1] changed"},
+         "force": {"type": "boolean", "description": "Replace an existing file"}}}},
+    {"name": "cdcad_diff", "title": "Compare two models",
+     "description": "Volume added and removed, where, and which features changed, with a picture (green added, red removed). "
+                    "Use it to check that an edit did what was asked and nothing else.",
+     "inputSchema": {"type": "object", "required": ["before", "after"], "properties": {
+         "before": {"type": "string", "description": "A mesh file, or a recipe .json"}, "after": {"type": "string", "description": "A mesh file, or a recipe .json"}, "within": {**BOX, "description": "Fail if anything outside this box changed"},
+         "tolerance": {"type": "number", "exclusiveMinimum": 0}, "image": {"type": "boolean", "description": "Default true"}}}},
     {"name": "cdcad_cli", "title": "Run any cdcad command",
      "description": "Run a cdcad command line (without the program name), e.g. [\"project\", \"build\", \"demo\"]. "
                     "stdin supplies input for arguments given as -.",
@@ -119,10 +144,39 @@ class Server:
             if arguments.get("bed"):
                 argv += ["--bed", *map(str, arguments["bed"])]
             return [{"type": "text", "text": json.dumps(self.run(argv))}]
+        if name == "cdcad_features":
+            argv = ["features", str(arguments["path"])]
+            argv += ["--solid", str(arguments["solid"])] if arguments.get("solid") else []
+            return [{"type": "text", "text": json.dumps(self.run(argv))}]
+        if name == "cdcad_modify":
+            argv = ["modify", str(arguments["path"]), "-o", str(arguments["output"])]
+            for edit in arguments.get("edits") or []:
+                argv += ["--edit", json.dumps(edit)]
+            if arguments.get("stretch"):
+                argv += ["--stretch", *(str(arguments["stretch"][k]) for k in ("axis", "at", "by"))]
+            argv += ["--within", *map(str, arguments["within"])] if arguments.get("within") else []
+            argv += ["--force"] if arguments.get("force") else []
+            return [{"type": "text", "text": json.dumps(self.run(argv))}]
+        if name == "cdcad_diff":
+            return self.diff(arguments)
         if name == "cdcad_cli":
             result = self.run(list(arguments.get("args", [])), arguments.get("stdin", ""))
             return [{"type": "text", "text": result if isinstance(result, str) else json.dumps(result)}]
         raise KeyError(name)
+
+    def diff(self, arguments):
+        argv = ["diff", str(arguments["before"]), str(arguments["after"])]
+        argv += ["--within", *map(str, arguments["within"])] if arguments.get("within") else []
+        argv += ["--tolerance", str(arguments["tolerance"])] if arguments.get("tolerance") else []
+        if arguments.get("image") is False:
+            return [{"type": "text", "text": json.dumps(self.run(argv))}]
+        with tempfile.TemporaryDirectory() as folder:
+            target = os.path.join(folder, "diff.png")
+            summary = self.run([*argv, "--image", target])
+            with open(target, "rb") as f:
+                data = base64.b64encode(f.read()).decode("ascii")
+        summary.pop("image", None)
+        return [{"type": "image", "data": data, "mimeType": "image/png"}, {"type": "text", "text": json.dumps(summary)}]
 
     def render(self, arguments):
         if "mesh" in arguments:
@@ -161,7 +215,8 @@ class Server:
             version = requested if requested in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0]
             result = {"protocolVersion": version, "capabilities": {"tools": {"listChanged": False}},
                       "serverInfo": {"name": "cdcad", "title": "CDCAD", "version": VERSION},
-                      "instructions": "CDCAD builds 3D-printable meshes from JSON recipes. Call cdcad_guide first; "
+                      "instructions": "CDCAD edits existing meshes and builds new ones from JSON recipes. Call cdcad_guide first; "
+                                      "to change a model use cdcad_features, cdcad_modify and cdcad_diff; "
                                       "use cdcad_render to look at a recipe before building it."}
         elif method == "ping":
             result = {}

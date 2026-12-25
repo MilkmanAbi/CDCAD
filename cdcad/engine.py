@@ -19,10 +19,10 @@ from ._profiles import (
     arch_opening, arch_profile, corner_radius, frame_profile, panel_cutouts, polygonal,
     read_dxf, read_svg, slot_profile, svg_path_geometry,
 )
-from . import brep, generate
+from . import brep, features, generate
 from .graph import validate_graph
 from .mesh import (
-    boolean, bounds_anchor, clean_mesh, cut_mesh, heightfield, load_mesh,
+    STEP_INPUTS,     boolean, bounds_anchor, clean_mesh, cut_mesh, heightfield, load_mesh,
     loft, planar_solid, transform_mesh, valid_mesh,
 )
 
@@ -38,6 +38,11 @@ def geometry_cache_salt():
             digest.update(file.relative_to(package).as_posix().encode() + b"\0" + file.read_bytes())
     return {"code": digest.hexdigest(), "versions": dependency_versions(),
             "platform": [platform.system(), platform.machine()]}
+
+
+# Properties that set how many flat sides a curved solid has. Given explicitly, the solid has that
+# many sides whichever kernel is installed. (Cylinders and cones do too, as exact flat faces.)
+FACET_COUNTS = {"torus": ("segments", "minor_segments"), "sphere": ("subdivisions",), "revolve": ("segments",)}
 
 
 class Engine:
@@ -83,13 +88,15 @@ class Engine:
                         else:
                             with np.load(cache_file, allow_pickle=False) as archive:
                                 value = valid_mesh(trimesh.Trimesh(vertices=archive["vertices"], faces=archive["faces"], process=False), solid=False)
+                                self.add_notes(json.loads(str(archive["notes"])) if "notes" in archive else [])
                         hit = True
                     except Exception:
                         value = None  # Damaged cache entries are recomputed, never unpickled.
             if value is None:
+                remarks = len(self.notes)
                 if kind == "solids" and self.brep_ok(kind, name):
                     shape = self.shape(kind, name)
-                    # A segments count sets the facet angle, as in the mesh path (full turn / segments).
+                    # On a fillet, segments sets the facet angle, as in the mesh path (full turn / segments).
                     angle = 2*math.pi/node["segments"] if node.get("segments") else 0.1
                     if "angle" in self.tessellation:
                         angle = math.radians(self.tessellation["angle"])
@@ -102,7 +109,8 @@ class Engine:
                         data = value.wkb
                     else:
                         buffer = io.BytesIO()
-                        np.savez_compressed(buffer, vertices=value.vertices, faces=value.faces)
+                        np.savez_compressed(buffer, vertices=value.vertices, faces=value.faces,
+                                            notes=json.dumps(self.notes[remarks:]))
                         data = buffer.getvalue()
                     atomic_bytes(cache_file, data)
         except Exception as exc:
@@ -113,6 +121,9 @@ class Engine:
         self.trace.append({"kind": kind, "name": name, "op": node["op"],
                            "cache_hit": hit, "seconds": round(time.perf_counter()-start, 6)})
         return value
+
+    def add_notes(self, notes):
+        self.notes += [note for note in notes if note not in self.notes]
 
     def brep_ok(self, kind, name):
         """True when this solid can be built exactly with OpenCascade: its operation and every
@@ -127,10 +138,15 @@ class Engine:
         op = node["op"]
         if not brep.available() or op not in brep.BREP_OPS:
             ok = False
+        elif any(key in node for key in FACET_COUNTS.get(op, ())):
+            ok = False  # an explicit number of facets asks for flat sides, which only the mesh has
         elif op in brep.BREP_PRIMITIVES:
             ok = True
+        elif op == "import":  # a STEP file holds exact faces; a mesh file does not
+            ok = Path(node["path"]).suffix.lower() in STEP_INPUTS and not node.get("repair", False)
         elif op == "extrude":
-            ok = not node.get("twist") and node.get("scale", 1) == 1 and not node.get("top")                 and not node.get("bottom")
+            ok = not node.get("twist") and node.get("scale", 1) == 1 \
+                and not node.get("top") and not node.get("bottom")
         elif op == "revolve":
             ok = self.exact_outline(node["profile"], x_only=True)
         elif op == "loft":
@@ -176,6 +192,9 @@ class Engine:
             children = []
         elif node["op"] in ("union", "difference", "intersection"):
             children = [self.shape(kind, ref) for ref in node["inputs"]]
+        elif node["op"] == "import":
+            node["_file"], node["_scale"] = self.source(node["path"]), self.import_scale(node)
+            children = []
         elif node["op"] in brep.BREP_PRIMITIVES:
             children = []
         else:
@@ -183,6 +202,11 @@ class Engine:
         result = brep.build(node, children, self.notes)
         self.shapes[(kind, name)] = result
         return result
+
+    def import_scale(self, node):
+        """From the file's coordinates to recipe units. STEP files are read in millimetres."""
+        own = "mm" if Path(node["path"]).suffix.lower() in STEP_INPUTS else self.unit
+        return UNITS[node.get("units", own)]/UNITS[self.unit]
 
     def node_key(self, kind, name):
         key = (kind, name)
@@ -201,7 +225,7 @@ class Engine:
         if "sections" in node:
             normalized["sections"] = [{**s, "profile": self.node_key("profiles", s["profile"])} for s in node["sections"]]
         content = {"kind": kind, "node": normalized, "units": self.unit, "runtime": self.cache_salt,
-                   "tessellation": self.tessellation}
+                   "tessellation": self.tessellation, "kernel": brep.available()}
         if "path" in node:
             path = self.source(node["path"])
             if not path.is_file():
@@ -286,6 +310,9 @@ class Engine:
             geom = get(n["input"]).buffer(n["distance"], join_style=n.get("join", "round"), quad_segs=16)
         elif op == "function":
             geom = generate.function_profile(n)
+        elif op == "trace":
+            from .trace import trace
+            geom, _ = trace(self.source(n["path"]), n)
         elif op == "curve":
             geom = generate.curve_profile(n)
         elif op == "regular_polygon":
@@ -383,6 +410,12 @@ class Engine:
             mesh = generate.torus(n)
         elif op in ("fillet", "chamfer"):
             mesh = generate.morph(get(n["input"]), n, op)
+        elif op == "modify":
+            remarks = []
+            mesh = features.modify(get(n["input"]), n["edits"], remarks)
+            self.add_notes(remarks)
+        elif op == "stretch":
+            mesh = features.stretch(get(n["input"]), n["axis"], n["at"], n["by"])
         elif op == "smooth":
             mesh = generate.smooth(get(n["input"]), n)
         elif op == "mirror":
@@ -404,7 +437,7 @@ class Engine:
             mesh = trimesh.creation.icosphere(subdivisions=n.get("subdivisions", 3), radius=n["radius"])
         elif op == "import":
             mesh = load_mesh(self.source(n["path"]))
-            mesh.apply_scale(UNITS[n.get("units", self.unit)]/UNITS[self.unit])
+            mesh.apply_scale(self.import_scale(n))
             if n.get("repair", False):
                 mesh = clean_mesh(mesh)
         elif op == "heightfield":

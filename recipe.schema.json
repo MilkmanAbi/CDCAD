@@ -777,6 +777,112 @@
           },
           {
             "type": "object",
+            "description": "Outline of what stands out in a picture: a logo, a scan, or a photo of a flat object lying on a sheet of paper. The real size comes from the sheet, a known width or height, or the size of a pixel.",
+            "properties": {
+              "op": {
+                "const": "trace"
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "description": "PNG, JPEG or other picture, relative to the recipe"
+              },
+              "sheet": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "minItems": 2,
+                "maxItems": 2,
+                "description": "Size of the sheet the object lies on, e.g. [210, 297] in mm for A4; also corrects a slanted view"
+              },
+              "width": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Real width of the traced shape"
+              },
+              "height": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Real height of the traced shape"
+              },
+              "pixel_size": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Real size of one pixel (25.4/dpi mm for a scan)"
+              },
+              "corners": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "minItems": 4,
+                "maxItems": 4,
+                "description": "Where the sheet's corners are, as [x, y] pixels; found automatically if left out"
+              },
+              "threshold": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "Brightness between object and background"
+              },
+              "invert": {
+                "type": "boolean",
+                "description": "Trace the background's side instead",
+                "default": false
+              },
+              "holes": {
+                "type": "boolean",
+                "description": "Keep holes in the shape",
+                "default": true
+              },
+              "largest": {
+                "type": "boolean",
+                "description": "Keep only the largest piece",
+                "default": false
+              },
+              "min_area": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Ignore specks smaller than this area"
+              },
+              "blur": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 50,
+                "description": "Smoothing before tracing, in pixels",
+                "default": 1
+              },
+              "tolerance": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Largest deviation when points are thinned out"
+              },
+              "center": {
+                "type": "boolean",
+                "description": "Centre the outline on the origin",
+                "default": true
+              },
+              "note": {
+                "type": "string",
+                "x-cdcad-literal": true,
+                "description": "Free text describing the node (ignored)"
+              }
+            },
+            "required": [
+              "op",
+              "path"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
             "description": "Merge profiles.",
             "properties": {
               "op": {
@@ -1357,7 +1463,7 @@
                 "type": "integer",
                 "minimum": 3,
                 "maximum": 100000,
-                "description": "Sides",
+                "description": "Number of flat sides (6 makes a hexagon); leave it out for a true curve with the B-rep kernel",
                 "default": 96
               },
               "note": {
@@ -1400,7 +1506,7 @@
                 "type": "integer",
                 "minimum": 3,
                 "maximum": 100000,
-                "description": "Sides",
+                "description": "Number of flat sides (6 makes a hexagon); leave it out for a true curve with the B-rep kernel",
                 "default": 96
               },
               "note": {
@@ -1666,7 +1772,7 @@
                 "type": "integer",
                 "minimum": 3,
                 "maximum": 100000,
-                "description": "Sides for a full turn",
+                "description": "Sides for a full turn, exactly as many as given; leave it out for a true curve with the B-rep kernel",
                 "default": 96
               },
               "note": {
@@ -2059,7 +2165,7 @@
           },
           {
             "type": "object",
-            "description": "Mesh file (STL, 3MF, OBJ, PLY, OFF, GLB). 3MF files carry their unit; for others give `units`.",
+            "description": "Mesh file (STL, 3MF, OBJ, PLY, OFF, GLB), or a STEP file with the B-rep kernel, which keeps its exact faces. For mesh files without a unit give `units`.",
             "properties": {
               "op": {
                 "const": "import"
@@ -2067,7 +2173,7 @@
               "path": {
                 "type": "string",
                 "minLength": 1,
-                "description": "Mesh file"
+                "description": "Mesh or STEP file"
               },
               "units": {
                 "enum": [
@@ -2488,6 +2594,189 @@
             },
             "required": [
               "op"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "description": "Edit the holes, bosses and flat faces of any solid by name, above all an imported STL: resize, move, deepen or remove them, all in one go. Nothing else changes. `cdcad features FILE` lists the names.",
+            "properties": {
+              "op": {
+                "const": "modify"
+              },
+              "input": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Solid name"
+              },
+              "edits": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "minProperties": 2,
+                  "properties": {
+                    "feature": {
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "minItems": 1
+                        }
+                      ],
+                      "description": "Name(s) from cdcad features, e.g. hole1, top or [hole1, hole2]"
+                    },
+                    "where": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "minProperties": 1,
+                      "properties": {
+                        "kind": {
+                          "enum": [
+                            "hole",
+                            "hex",
+                            "slot",
+                            "pocket",
+                            "boss"
+                          ]
+                        },
+                        "diameter": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        },
+                        "tolerance": {
+                          "type": "number",
+                          "minimum": 0
+                        },
+                        "axis": {
+                          "enum": [
+                            "x",
+                            "y",
+                            "z"
+                          ]
+                        }
+                      },
+                      "description": "Every feature that matches, instead of names; tolerance on diameter defaults to 2%"
+                    },
+                    "near": {
+                      "type": "array",
+                      "items": {
+                        "type": "number"
+                      },
+                      "minItems": 3,
+                      "maxItems": 3,
+                      "description": "The hole or boss closest to this point, instead of a name"
+                    },
+                    "diameter": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "description": "New diameter (across flats for hex)"
+                    },
+                    "depth": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "description": "New depth of a hole that ends inside the part"
+                    },
+                    "height": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "description": "New height of a boss"
+                    },
+                    "move": {
+                      "type": "array",
+                      "items": {
+                        "type": "number"
+                      },
+                      "minItems": 3,
+                      "maxItems": 3,
+                      "description": "Shift by [dx, dy, dz], across the feature's axis"
+                    },
+                    "to": {
+                      "type": "array",
+                      "items": {
+                        "type": "number"
+                      },
+                      "minItems": 3,
+                      "maxItems": 3,
+                      "description": "Move the axis to pass through this point"
+                    },
+                    "remove": {
+                      "type": "boolean",
+                      "description": "Fill a hole, or take a boss off"
+                    },
+                    "offset": {
+                      "type": "number",
+                      "description": "For a face: push it out (positive) or in (negative), straight along its normal"
+                    },
+                    "note": {
+                      "type": "string",
+                      "x-cdcad-literal": true
+                    }
+                  }
+                },
+                "minItems": 1,
+                "description": "[{feature | where | near, then diameter, depth, height, move, to, remove or offset}, ...]"
+              },
+              "note": {
+                "type": "string",
+                "x-cdcad-literal": true,
+                "description": "Free text describing the node (ignored)"
+              }
+            },
+            "required": [
+              "op",
+              "input",
+              "edits"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "description": "Make a solid longer (or shorter) at one plane without scaling it: both sides keep their shape and holes stay round.",
+            "properties": {
+              "op": {
+                "const": "stretch"
+              },
+              "input": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Solid name"
+              },
+              "axis": {
+                "enum": [
+                  "x",
+                  "y",
+                  "z"
+                ],
+                "description": "Direction to stretch"
+              },
+              "at": {
+                "type": "number",
+                "description": "Position of the plane on that axis"
+              },
+              "by": {
+                "type": "number",
+                "description": "Length to add; negative removes"
+              },
+              "note": {
+                "type": "string",
+                "x-cdcad-literal": true,
+                "description": "Free text describing the node (ignored)"
+              }
+            },
+            "required": [
+              "op",
+              "input",
+              "axis",
+              "at",
+              "by"
             ],
             "additionalProperties": false
           },

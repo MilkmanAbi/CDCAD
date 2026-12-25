@@ -1,8 +1,8 @@
 """Exact solids from OpenCascade (the B-rep kernel behind FreeCAD and CadQuery).
 
 The hybrid engine uses this module for solids whose whole history is made of the operations
-below: primitives, extrusions of plain profiles, booleans, uniform scale/rotate/translate,
-and all-edge fillets and chamfers. Fillets here are exact rolling-ball surfaces on the
+below: primitives, extrusions of plain profiles, booleans, transforms, plain revolves
+and lofts, and fillets and chamfers. Fillets here are exact rolling-ball surfaces on the
 real edges, so they are fast even on unions. Anything else stays on the triangle-mesh path.
 
 Shapes are built in the recipe's units. A shape becomes a mesh (for checks, STL and the
@@ -52,7 +52,7 @@ class _quiet:
         return False
 
 BREP_PRIMITIVES = ("box", "cylinder", "cone", "sphere", "torus")
-BREP_OPS = BREP_PRIMITIVES + ("extrude", "revolve", "loft", "union", "difference", "intersection", "transform",
+BREP_OPS = BREP_PRIMITIVES + ("import", "extrude", "revolve", "loft", "union", "difference", "intersection", "transform",
                               "mirror", "cut", "fillet", "chamfer")
 
 
@@ -140,10 +140,37 @@ def _common(a, b):
     return op.Shape()
 
 
+def _faceted_cone(node):
+    """A cylinder or cone with an explicit number of flat sides, placed as the mesh path places it."""
+    count, half = node["segments"], node["height"]/2
+    angles = np.arange(count)*math.tau/count
+    ring = np.column_stack([np.cos(angles), np.sin(angles)])
+    bottom = ring*node["radius"]
+    top_radius = node["radius"] if node["op"] == "cylinder" else node.get("radius_top", 0)
+    if top_radius == node["radius"]:
+        return _prism(_polygon_face(bottom, -half), node["height"])
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
+    from OCP.BRepOffsetAPI import BRepOffsetAPI_ThruSections
+    maker = BRepOffsetAPI_ThruSections(True, True)
+    maker.AddWire(_planar_wire(bottom, lambda q: _pnt(q[0], q[1], -half)))
+    if top_radius > 0:
+        maker.AddWire(_planar_wire(ring*top_radius, lambda q: _pnt(q[0], q[1], half)))
+    else:
+        maker.AddVertex(BRepBuilderAPI_MakeVertex(_pnt(0, 0, half)).Vertex())
+    maker.Build()
+    if not maker.IsDone():
+        raise CADError("OpenCascade could not build this cone")
+    return maker.Shape()
+
+
 def primitive(node):
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakeCone, \
         BRepPrimAPI_MakeSphere, BRepPrimAPI_MakeTorus
     op = node["op"]
+    if "segments" in node and op in ("cylinder", "cone"):
+        return _faceted_cone(node)
+    if op == "cone" and node.get("radius_top", 0) == node["radius"]:
+        op = "cylinder"  # OpenCascade's cone needs two different radii
     if op == "box":
         x, y, z = node["size"]
         return _move(BRepPrimAPI_MakeBox(float(x), float(y), float(z)).Shape(), -x/2, -y/2, -z/2)
@@ -196,14 +223,22 @@ def cut_by_plane(shape, node):
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
     normal = np.asarray(node["normal"], dtype=float)
     normal = normal/np.linalg.norm(normal)
-    origin = node["origin"]
-    size = 4*max(extent(shape), 1.0)
+    # Centre the half-space on the shape, not on the given origin: the origin may be anywhere on
+    # the plane, and a box around a distant one would cut away parts of the kept side.
+    lo, hi = bounds(shape)
+    centre, diagonal = (lo + hi)/2, float(np.linalg.norm(hi - lo))
+    distance = float(np.dot(centre - np.asarray(node["origin"], dtype=float), normal))
+    origin = centre - distance*normal
+    size = 4*(diagonal + abs(distance)) + 1.0
     half_space = BRepPrimAPI_MakeBox(_pnt(-size/2, -size/2, 0), size, size, size).Shape()
     placement = gp_Trsf()
     placement.SetTransformation(gp_Ax3(_pnt(*origin), gp_Dir(*normal.tolist())))
     placement.Invert()
     half_space = BRepBuilderAPI_Transform(half_space, placement, True).Shape()
-    return _common(shape, half_space)
+    result = _common(shape, half_space)
+    if not _faces(result):
+        raise CADError("The cut removes the whole solid", hint="normal points to the side that is kept; flip it or move origin")
+    return result
 
 
 def _planar_wire(points, to_3d):
@@ -379,12 +414,25 @@ def _edge_attempt(shape, size, kind, which):
         return shape  # nothing of this kind to round, as on the mesh path
     for edge in edges:
         maker.Add(float(size), edge)
-    maker.Build()
-    if not maker.IsDone():
-        raise CADError(f"OpenCascade could not {kind} every edge at size {size:g}",
+    refused = CADError(f"OpenCascade could not {kind} every edge at size {size:g}",
                        hint="the size may be too large for the thinnest part, or a face may be too narrow; "
                             "try a smaller size")
-    return maker.Shape()
+    try:
+        maker.Build()
+        result = maker.Shape() if maker.IsDone() else None
+    except Exception as exc:  # OCP turns OpenCascade's C++ failures into its own exception types
+        raise refused from exc
+    # IsDone only says that OpenCascade finished: with a size that does not fit it can still
+    # return faces that pass through each other.
+    if result is None or not is_valid(result):
+        raise refused
+    return result
+
+
+def is_valid(shape):
+    """True when OpenCascade's checker finds no fault in a shape and it has a positive volume."""
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    return bool(BRepCheck_Analyzer(shape).IsValid()) and volume(shape) > 0
 
 
 def edge_operation(shape, size, kind, which="all", notes=None):
@@ -413,6 +461,8 @@ def build(node, children, notes=None):
     op = node["op"]
     if op in BREP_PRIMITIVES:
         return primitive(node)
+    if op == "import":
+        return read_step(node["_file"], node["_scale"])
     if op == "extrude":
         return extruded(node["_profile"], node)
     if op in ("union", "difference", "intersection"):
@@ -481,14 +531,22 @@ def tessellate(shape, extent, angle=0.1, deflection=None):
     return mesh
 
 
-def extent(shape):
-    """Largest side of a shape's bounding box."""
+def bounds(shape):
+    """Lower and upper corners of a shape's bounding box, as numpy arrays."""
     from OCP.Bnd import Bnd_Box
     from OCP.BRepBndLib import BRepBndLib
     box = Bnd_Box()
     BRepBndLib.Add_s(shape, box)
+    if box.IsVoid():
+        raise CADError("The solid is empty")
     lo, hi = box.CornerMin(), box.CornerMax()
-    return float(max(hi.X()-lo.X(), hi.Y()-lo.Y(), hi.Z()-lo.Z()))
+    return np.array([lo.X(), lo.Y(), lo.Z()]), np.array([hi.X(), hi.Y(), hi.Z()])
+
+
+def extent(shape):
+    """Largest side of a shape's bounding box."""
+    lo, hi = bounds(shape)
+    return float((hi - lo).max())
 
 
 def step_bytes(shape, scale, name):
@@ -519,6 +577,30 @@ def step_bytes(shape, scale, name):
     finally:
         os.remove(path)
     return data
+
+
+def read_step(file, scale=1.0):
+    """The shape in a STEP file, in millimetres times ``scale``."""
+    if not available():
+        raise CADError("Reading STEP files needs the OpenCascade B-rep kernel, which is not installed",
+                       hint="pip install cdcad[brep]")
+    from OCP.gp import gp_Trsf, gp_Pnt
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+    from OCP.IFSelect import IFSelect_RetDone
+    from OCP.STEPControl import STEPControl_Reader
+    reader = STEPControl_Reader()
+    with _quiet():
+        done = reader.ReadFile(str(file)) == IFSelect_RetDone
+        if done:
+            reader.TransferRoots()
+            shape = reader.OneShape()
+    if not done or shape is None or shape.IsNull() or not _faces(shape):
+        raise CADError(f"{file} has no solid that OpenCascade can read")
+    if scale != 1:
+        trsf = gp_Trsf()
+        trsf.SetScale(gp_Pnt(0, 0, 0), float(scale))
+        shape = BRepBuilderAPI_Transform(shape, trsf, True).Shape()
+    return shape
 
 
 def volume(shape):

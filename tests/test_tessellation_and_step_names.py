@@ -25,7 +25,7 @@ def test_a_coarser_deflection_gives_fewer_triangles(tmp_path):
 
 @needs_kernel
 def test_a_smaller_angle_gives_more_triangles(tmp_path):
-    solids = {"part": {"op": "cylinder", "radius": 10, "height": 10, "segments": 16}}
+    solids = {"part": {"op": "cylinder", "radius": 10, "height": 10}}
     default = build({"solids": solids}, tmp_path/"d", [{"solid": "part", "path": "p.stl"}])
     finer = build({"solids": solids, "tessellation": {"angle": 2}}, tmp_path/"f",
                   [{"solid": "part", "path": "p.stl"}])

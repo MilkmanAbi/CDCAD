@@ -2,8 +2,32 @@
 
 New:
 
+- `cdcad features`: finds and names the holes, hexes, slots, pockets, round bosses and flat faces of any mesh.
+- `cdcad modify` and the `modify` operation: resize, move, deepen or remove those features and push faces, leaving the rest alone. `--within` refuses edits that reach outside a box.
+- `cdcad modify --stretch` and the `stretch` operation: lengthen or shorten a part at a plane without distorting holes.
+- `cdcad diff`: volume added and removed between two models, where, which features changed, and a coloured picture.
+- `cdcad adopt`: a mesh file becomes a recipe with its hole and boss sizes as parameters.
+- `cdcad trace` and the `trace` profile: outlines from logos, scans, and photos of flat objects on a sheet of paper.
+- `import` reads STEP files with the B-rep kernel and keeps them exact.
+- `cdcad render --labels` writes feature names on the picture. MCP tools `cdcad_features`, `cdcad_modify` and `cdcad_diff`.
 - `cdcad gui`: a local page on 127.0.0.1 where you edit a recipe, set its parameters, validate, build and preview it. It calls a JSON API that describes itself (`GET /api`, `GET /api/schema`); failures carry a stable `code` and a `hint`, and requests whose Host or Origin is not local are refused. `--no-browser` prints the address only; `--port 0` picks a free port.
 - `revolve` (full or partial turn of a hole-free profile on the axis side) and `loft` (sections with increasing z; ruled or smooth) are exact on the B-rep kernel. Other profiles stay on meshes.
+
+Changed:
+
+- A `segments` count on `cylinder`, `cone`, `torus` or `revolve` (and `subdivisions` on `sphere`) gives exactly that many flat sides with the B-rep kernel too. `segments: 6` was a hexagon on meshes and round on the kernel, so a nut pocket depended on what was installed. Leave the count out for a true curve.
+
+Fixed:
+
+- A boolean whose surfaces crossed exactly at each other's corners, such as a countersink standing proud of its plate, could not be exported.
+
+Fixed (B-rep kernel):
+
+- `cut` removed part of the kept side, or everything, when the plane's `origin` was far from the solid.
+- A fillet or chamfer that OpenCascade finished but that came out broken was accepted, and written to STEP. It is now checked and retried smaller, and STEP export refuses a solid that is not closed.
+- Cached geometry did not depend on whether the kernel was installed.
+- The note about a reduced fillet disappeared when the solid came from the cache.
+- A cone with equal radii failed. Projects wrote faceted STEP for exact solids.
 
 # 0.6.0
 

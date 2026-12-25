@@ -5,7 +5,7 @@
 pip install cdcad
 ```
 
-CDCAD is a small command-line tool that builds STL (and 3MF) files from numbers, formulas, drawings and images. You describe the part in a JSON file, an SVG, a grayscale picture or a bit of Python, and it writes the mesh and tells you whether that mesh is a closed solid. The name is short for CLI-driven CAD.
+CDCAD is a small command-line tool that changes existing STL files and builds new ones from numbers, formulas, drawings and images. You describe the part in a JSON file, an SVG, a grayscale picture or a bit of Python, and it writes the mesh and tells you whether that mesh is a closed solid. The name is short for CLI-driven CAD.
 
 ```sh
 cdcad make box --size 40 25 6 -o block.stl
@@ -23,9 +23,21 @@ You can type all of it by hand. For a one-off that works, but it's a lot of typi
 
 I built it to kinda just accelerate making STLs for school projects. That's it. I write a function - it makes a STL.
 
+## Changing a model you already have
+
+Someone hands you an STL and wants the screw holes bigger and the box 10 mm longer. There's no sketch to go back to, so:
+
+```sh
+cdcad features samples/enclosure.stl --image names.png       # what's in there: hole1, boss1, top...
+cdcad modify samples/enclosure.stl -o new.stl --edit "hole:4 diameter=5" --edit "top offset=4" --stretch x -20 10
+cdcad diff samples/enclosure.stl new.stl --image diff.png    # green was added, red was removed
+```
+
+The holes, slots, bosses and flat faces are found by measuring the mesh. An edit touches only the features it names, and stretching doesn't scale anything, so holes stay round and walls keep their thickness. `diff` tells you what really changed, and `--within` refuses an edit that reaches outside a box you give. `cdcad adopt part.stl -o part.json` turns the file into a recipe with its hole sizes as parameters.
+
 ## What it isn't
 
-It isn't a CAD system and doesn't try to compete with one. If you want parametric CAD in Python, look at CadQuery or build123d. CDCAD has no sketch constraints, no feature tree, no GUI, and it can't read STEP or B-rep files. It has fillets and chamfers, on profiles and on solids, and an optional exact kernel for the solids a recipe builds from primitives. Everything else works on triangle meshes, where a curve is a polygon with as many sides as you ask for. It writes STEP so that a result can be opened in another CAD program, not to edit geometry here.
+It isn't a CAD system and doesn't try to compete with one. If you want parametric CAD in Python, look at CadQuery or build123d. CDCAD has no sketch constraints, no feature tree, and only a small preview page as a GUI. It has fillets and chamfers, on profiles and on solids, and an optional exact kernel for the solids a recipe builds from primitives. Everything else works on triangle meshes, where a curve is a polygon with as many sides as you ask for. It writes STEP so that a result can be opened in another CAD program, and with the exact kernel it reads STEP too.
 
 It doesn't design anything for you either. There's no machine learning in it, no network access and no "describe what you want" mode. It does what the recipe says.
 
@@ -154,7 +166,15 @@ cdcad build examples/heightfield.json --out-dir models
 cdcad extrude examples/outline.svg --select plate --height 3 -o plate.stl
 ```
 
-A grayscale image becomes a relief. Black is the base thickness and white is the base plus the height you set, and the picture keeps the orientation you see on screen. 16-bit PNGs keep their precision, so a slow gradient doesn't show steps. SVG and DXF outlines get extruded. From an SVG only filled shapes are read, so strokes and text are ignored. CDCAD doesn't trace photos into outlines or guess depth from them.
+A grayscale image becomes a relief. Black is the base thickness and white is the base plus the height you set, and the picture keeps the orientation you see on screen. 16-bit PNGs keep their precision, so a slow gradient doesn't show steps. SVG and DXF outlines get extruded. From an SVG only filled shapes are read, so strokes and text are ignored. 
+
+A photo of a flat part becomes an outline at its true size. Lay the part on a sheet of paper, get all four corners in the picture, and run:
+
+```sh
+cdcad trace examples/bracket-photo.jpg --sheet a4 -o bracket.json --preview check.png
+```
+
+The paper gives the scale and corrects the slant. Logos and scans work with `--width` or `--dpi`. CDCAD doesn't guess depth from photos.
 
 ## Projects
 

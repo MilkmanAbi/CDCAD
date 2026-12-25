@@ -138,6 +138,17 @@ profiles and 3D solids; nodes refer to each other by name, in any order.
 Every command prints one JSON object. On failure it exits 2 and prints {"ok": false, "error",
 "type", "hint"} to stderr; the hint usually names the fix (a misspelling, the right place).
 
+## Changing an existing model
+1. `cdcad features part.stl --image names.png` lists holes, slots, pockets, bosses and flat faces
+   with names, sizes and positions.
+2. `cdcad modify part.stl -o new.stl --edit "hole:3.2 diameter=4" --edit "top offset=2"` edits
+   them and nothing else. `--stretch x 0 10` lengthens the part at a plane; holes stay round.
+   `--within X0 Y0 Z0 X1 Y1 Z1` refuses the edit when anything outside that box would change.
+3. `cdcad diff part.stl new.stl --image diff.png` shows what was added and removed. Check it.
+In a recipe the same is import, then modify and stretch, then any boolean. `cdcad adopt part.stl
+-o part.json` writes such a recipe with the hole and boss sizes as parameters.
+`cdcad trace photo.jpg --sheet a4 -o part.json` turns a photo of a flat object into an outline.
+
 ## Skeleton
 {
   "version": 1,

@@ -39,7 +39,7 @@ def _basis(view):
     return forward, right, np.cross(right, forward)
 
 
-def _panel(mesh, view, size, scale, centre, culled):
+def _panel(mesh, view, size, scale, centre, culled, base=BASE):
     """One view as an RGB image of size x size (supersampled by the caller)."""
     from PIL import Image, ImageDraw
     forward, right, up = _basis(view)
@@ -57,7 +57,7 @@ def _panel(mesh, view, size, scale, centre, culled):
     light /= np.linalg.norm(light)
     lambert = np.abs(normals @ light) if not culled else np.clip(normals @ light, 0, None)
     shade = 0.32 + 0.48*lambert + 0.2*np.abs(facing)
-    colours = np.clip(BASE[None, :]*shade[:, None] + 40*shade[:, None], 0, 255).astype(int)
+    colours = np.clip(np.atleast_2d(base)*shade[:, None] + 40*shade[:, None], 0, 255).astype(int)
     order = np.argsort(-depth[faces].mean(axis=1))
     order = order[visible[order]]
     px, py = sx[faces], sy[faces]
@@ -67,8 +67,9 @@ def _panel(mesh, view, size, scale, centre, culled):
     return image
 
 
-def render_png(mesh, view="grid", size=900, title=None, max_faces=250_000):
-    """PNG bytes of the mesh. ``view`` is one of VIEWS or "grid" (iso, front, top, right)."""
+def render_png(mesh, view="grid", size=900, title=None, max_faces=250_000, colours=None, labels=()):
+    """PNG bytes of the mesh. ``view`` is one of VIEWS or "grid" (iso, front, top, right).
+    ``colours`` gives each face an RGB colour; ``labels`` are (text, point) pairs to write on it."""
     from PIL import Image, ImageDraw
     if view != "grid" and view not in VIEWS:
         raise CADError(f"Unknown view {view!r}", hint=f"views: grid, {', '.join(VIEWS)}")
@@ -77,7 +78,7 @@ def render_png(mesh, view="grid", size=900, title=None, max_faces=250_000):
     if len(mesh.faces) == 0:
         raise CADError("Nothing to draw: the mesh has no faces")
     note = None
-    if len(mesh.faces) > max_faces:
+    if len(mesh.faces) > max_faces and colours is None:
         mesh = mesh.simplify_quadric_decimation(face_count=max_faces)
         note = f"preview simplified to {len(mesh.faces):,} faces"
     views = GRID if view == "grid" else (view,)
@@ -92,10 +93,12 @@ def render_png(mesh, view="grid", size=900, title=None, max_faces=250_000):
     sheet = Image.new("RGB", (panel*cells, panel*cells), BACKGROUND)
     label_font = _font(max(11, panel//28))
     for index, name in enumerate(views):
-        image = _panel(mesh, name, inner, scale, centre, culled).resize((panel, panel), Image.Resampling.LANCZOS)
+        image = _panel(mesh, name, inner, scale, centre, culled,
+                       BASE if colours is None else np.asarray(colours, dtype=float)).resize((panel, panel), Image.Resampling.LANCZOS)
         draw = ImageDraw.Draw(image)
         draw.text((10, 8), name, fill=INK, font=label_font)
         _axes(draw, name, panel, label_font)
+        _labels(draw, name, panel, scale/supersample, centre, labels, _font(max(10, panel//34)))
         sheet.paste(image, ((index % cells)*panel, (index//cells)*panel))
     draw = ImageDraw.Draw(sheet)
     if cells > 1:
@@ -109,6 +112,24 @@ def render_png(mesh, view="grid", size=900, title=None, max_faces=250_000):
     buffer = io.BytesIO()
     sheet.save(buffer, format="PNG", optimize=True)
     return buffer.getvalue()
+
+
+def _labels(draw, view, panel, scale, centre, labels, font):
+    """Names next to a dot at each point, spread out where they would overlap."""
+    _, right, up = _basis(view)
+    taken = []
+    for text, point in labels:
+        offset = np.asarray(point, dtype=float) - centre
+        x, y = panel/2 + (offset @ right)*scale, panel/2 - (offset @ up)*scale
+        draw.ellipse([x-2, y-2, x+2, y+2], fill=(200, 40, 40))
+        width, height = draw.textlength(text, font=font), font.size + 3
+        left, top = min(x + 5, panel - width - 2), y - height/2
+        while any(left < b[2] and left + width > b[0] and top < b[3] and top + height > b[1] for b in taken) \
+                and top + height < panel:
+            top += height
+        taken.append((left, top, left + width, top + height))
+        draw.rectangle([left-1, top, left + width + 1, top + height], fill=(255, 255, 235))
+        draw.text((left, top), text, fill=(120, 20, 20), font=font)
 
 
 def _axes(draw, view, panel, font):

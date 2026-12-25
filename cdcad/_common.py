@@ -13,6 +13,7 @@ EXPORT_FORMATS = ("stl", "3mf", "step", "stp", "ply", "obj", "glb", "off")
 GEOMETRY_DEPENDENCIES = (
     "numpy", "trimesh", "shapely", "manifold3d", "mapbox-earcut",
     "svgelements", "ezdxf", "Pillow", "fast-simplification", "scipy", "networkx", "fonttools",
+    "cadquery-ocp",  # optional: None when the B-rep kernel is not installed
 )
 
 

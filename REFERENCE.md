@@ -25,6 +25,50 @@ cdcad render recipe.json -o part.png --solid lid --set width=90 --view iso --siz
 
 `render` draws a PNG with flat shading: by default a 2 x 2 sheet of the iso, front (from −Y), top (from +Z) and right (from +X) views, each with an axis triad, and the overall size in the corner. `--view` picks one of `iso`, `front`, `back`, `left`, `right`, `top`, `bottom`. A `.json` input is a recipe: the solid (`--solid`, default the first export) is built in memory and nothing but the picture is written. It needs no OpenGL, so it works over SSH and in CI. Meshes over 250,000 faces are simplified for the picture only.
 
+## Change an existing model
+
+```powershell
+cdcad features part.stl --image names.png
+cdcad modify part.stl -o new.stl --edit "hole:3.2 diameter=4" --edit "boss1 height=12" --edit "top offset=2"
+cdcad modify part.stl -o long.stl --stretch x 0 10
+cdcad diff part.stl new.stl --image diff.png
+cdcad adopt part.stl -o part.json
+```
+
+`features` finds round and hexagonal holes, slots, rounded pockets, round bosses and flat faces in a mesh file or recipe, in any direction, and names them (`hole1`, `slot1`, `boss1`, `top`). It reports measured sizes, centres, axes, depth, and whether a hole goes through. Rounded edges are summed up under `rounds`. Square pockets, cones and free-form surfaces are not listed; what doesn't fit is left out, not guessed.
+
+Names are handed out by position, from low X to high X. They belong to one file: after an edit, run `features` again.
+
+`modify` takes any number of edits, all naming features of the input file. An edit says who (`feature` with a name or list of names, `where` with `kind`, `diameter`, `tolerance` or `axis`, or `near` a point) and what:
+
+| Feature | Changes |
+|---|---|
+| holes (`hole`, `hex`, `slot`, `pocket`) | `diameter` (round and hex), `depth` (blind holes), `move` or `to`, `remove` |
+| `boss` | `diameter`, `height`, `move` or `to`, `remove` |
+| flat face | `offset` along its normal; negative cuts in |
+
+Short form on the command line: `hole1 diameter=5`, `hole1,hole2 remove`, `hole:3.2 diameter=4`, `hole1 move=5,0,0`, `@10,5,0 diameter=4`. JSON objects work too, and recipes use those in `edits`. The report's `changes` shows which features changed and by how much. `--within X0 Y0 Z0 X1 Y1 Z1` refuses the edit, writing nothing, when anything outside the box would change.
+
+The order of the edits doesn't matter. A boss that moves takes the holes drilled into it along.
+
+Limits: features marked `not_editable` (a boss on a curved surface, a hole that opens onto a step) are refused, and so is filling a hole whose wall has an opening that isn't a recognised hole; a hole that opens onto a curved surface is filled flat between its rim's points (a note says so), and a moved hole doesn't take its countersink along.
+
+`stretch` cuts at a plane, moves the far side and fills the gap with the cross-section, so nothing is scaled. Choose a plane that misses the holes. `diff` compares two files or recipes where they stand and ignores differences thinner than `--tolerance` (0.01 mm). `adopt` writes a recipe that imports the file and has its hole and boss sizes and outer faces as parameters; until one changes, it builds the same shape.
+
+STEP files can be imported when the B-rep kernel is installed. Transforms, booleans, cuts and fillets of them stay exact. `modify` and `stretch` work on meshes, so a STEP file written after them has flat faces.
+
+## Trace a picture
+
+```powershell
+cdcad trace photo.jpg --sheet a4 -o part.json --preview check.png
+cdcad trace logo.png --width 40 --thickness 2 -o logo.stl
+cdcad trace scan.png --dpi 300 -o gasket.svg
+```
+
+`trace` follows the outline of whatever stands out from the background and keeps its holes. The real size must come from one of `--sheet`, `--width`, `--height` or `--dpi`. With `--sheet`, lay the flat object on white paper on a darker surface, away from the paper's edge, and photograph it with all four corners in view; the slant is corrected. `--corners` gives the corners by hand. Look at `--preview`: it shows the straightened picture with the outline.
+
+A photo sees the top edge of a thick object, which is nearer to the camera, so it traces slightly too large: about thickness / camera distance (a 10 mm part from 500 mm reads 2 % large). Shoot from further away, measure one side, and correct with `--offset`.
+
 ## Extrude a drawing
 
 ```powershell
@@ -148,6 +192,7 @@ Run `cdcad describe` for the list and `cdcad describe OP` for one operation's pr
 | `path` | `d` | `width`, `step` (0.5), `fill_rule` (evenodd) |
 | `svg` | `path` | `ids`, `step` (0.5), `flip_y` (true), `fill_rule` |
 | `dxf` | `path` | `layers`, `tolerance` (0.05) |
+| `trace` | `path`, and one of `sheet`, `width`, `height`, `pixel_size` | `corners`, `threshold` (automatic), `invert` (false), `holes` (true), `largest` (false), `min_area`, `blur` (1), `tolerance`, `center` (true) |
 | `union` | `inputs` | — |
 | `difference` | `inputs` | — |
 | `intersection` | `inputs` | — |
@@ -178,7 +223,9 @@ Run `cdcad describe` for the list and `cdcad describe OP` for one operation's pr
 | `implicit` | `f`, `bounds` | `resolution` (largest side/80), `level` (0) |
 | `graph` | `f`, `x`, `y` | `base` (0), `samples` ([128, 128]) |
 | `heightfield` | `path`, `size`, `height` | `base` (1), `max_samples` (256), `invert` (false), `flip_y` |
-| `import` | `path` | `units` (recipe units), `repair` (false) |
+| `import` | `path` | `units` (recipe units; mm for STEP), `repair` (false) |
+| `modify` | `input`, `edits` | see [Change an existing model](#change-an-existing-model) |
+| `stretch` | `input`, `axis`, `at`, `by` | |
 | `union` | `inputs` | — |
 | `difference` | `inputs` | — |
 | `intersection` | `inputs` | — |
