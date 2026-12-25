@@ -1,10 +1,12 @@
 """CLI for project folders and source edits."""
+import argparse
 import copy
 import json
 import os
 from pathlib import Path
 
 from ._output import add_units
+from .. import team
 from .._common import CADError, EXPORT_FORMATS, atomic_bytes, document_path, json_bytes, parse_sets, read_json, read_stdin_json
 from ..project_build import project_build
 from ..project_model import compile_project, project_schema, safe_name, segment_file
@@ -13,6 +15,13 @@ from ..project_store import (
     pointer_parent, recover as recover_project, revision, segment_recipe, snapshot,
 )
 from ..schema import ANCHOR
+
+
+TEAM = """When several agents work on one project:
+  cdcad project claim demo arch --as builder-1 --for "wider span" --wait 60     gives a ticket such as arch-7
+  cdcad project set demo /solids/part/depth 16 --segment arch --ticket arch-7
+  cdcad project release demo --ticket arch-7
+Agents on different parts never wait for each other. Claim all the parts you need in one command."""
 
 
 def add_parser(subparsers):
@@ -66,6 +75,8 @@ def add_parser(subparsers):
         sp = s.add_parser(name, help=help_text)
         sp.add_argument("directory")
         sp.add_argument("--if-revision", help="Reject an edit unless this project revision is current")
+        sp.add_argument("--ticket", help="Your ticket from project claim, when several agents work on the project")
+        sp.add_argument("--as", dest="who", metavar="NAME", help="Your name for the history")
         if name in ("layer", "put", "place", "attach", "detach", "stitch", "remove"):
             sp.add_argument("name")
         if name == "layer":
@@ -106,10 +117,34 @@ def add_parser(subparsers):
             sp.add_argument("--cascade", action="store_true", help="Remove dependent assemblies/attachments too")
         elif name == "restore":
             sp.add_argument("entry", help="An id from project history, or 'last' to undo the newest edit")
+    add_team_parsers(s)
     recovery = s.add_parser("recover", help="Resolve a write interrupted by a crash")
     recovery.add_argument("directory")
     recovery.add_argument("--action", choices=["rollback", "commit"], required=True)
     return s
+
+
+def add_team_parsers(s):
+    """Several agents on one project; alone, none of these are needed."""
+    c = s.add_parser("claim", help="Reserve parts for your edits, or join the queue for them", epilog=TEAM,
+                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    c.add_argument("directory")
+    c.add_argument("parts", nargs="*", metavar="PART", help="Parts or assemblies, also ones you are about to create")
+    c.add_argument("--all", action="store_true", help="The whole project")
+    c.add_argument("--as", dest="who", metavar="NAME", help="Your name, for others to read")
+    c.add_argument("--for", dest="why", metavar="TEXT", help="What you are going to do, for others to read")
+    c.add_argument("--lease", default="15m", metavar="TIME", help="Unused for this long, the claim may go to someone who waits (default 15m)")
+    c.add_argument("--ticket", help="Add the parts to this ticket instead, if they are free")
+    c.add_argument("--wait", default="0", metavar="TIME", help="Wait up to this long for your turn (default: just join the queue)")
+    w = s.add_parser("wait", help="Wait in the queue until the parts are yours")
+    w.add_argument("directory")
+    w.add_argument("--ticket", required=True)
+    w.add_argument("--wait", default="60", metavar="TIME", help="Longest wait before answering (default 60s); you keep your place")
+    r = s.add_parser("release", help="Give your parts to the next in line, or leave the queue")
+    r.add_argument("directory")
+    r.add_argument("--ticket", required=True)
+    o = s.add_parser("status", help="Who holds what, who waits, and what is free")
+    o.add_argument("directory")
 
 
 def known_segment(manifest, name):
@@ -126,6 +161,14 @@ def execute(args):
     root = Path(args.directory).resolve()
     if command == "init":
         return init_project(root, args.name, args.template, args.units)
+    if command == "claim":
+        return team.claim(root, args.parts, args.all, args.who, args.why, team.seconds(args.lease), args.ticket, team.seconds(args.wait))
+    if command == "wait":
+        return team.wait(root, args.ticket, team.seconds(args.wait))
+    if command == "release":
+        return team.release(root, args.ticket)
+    if command == "status":
+        return team.status(root)
     if command == "recover":
         return recover_project(root, args.action)
     if command == "history":
@@ -256,7 +299,7 @@ def execute(args):
                 m["segments"].pop(current, None)
                 documents.pop(current, None)
                 m["assemblies"].pop(current, None)
-    result = mutate(root, command, change, args.if_revision)
+    result = mutate(root, command, change, args.if_revision, args.ticket, args.who)
     if restored:
         result["restored_before"] = restored["entry"]
     return result

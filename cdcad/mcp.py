@@ -11,6 +11,7 @@ import os
 import sys
 import tempfile
 
+from . import team
 from ._common import UNITS, VERSION, CADError, error_report
 from .catalog import FEATURE_EDIT
 from .slicing import MATERIALS
@@ -503,6 +504,7 @@ def _error(ident, code, message):
 
 
 def serve(command_parser, execute):
+    team.shared = True
     server = Server(command_parser, execute)
     out = sys.stdout
     for line in getattr(sys.stdin, "buffer", sys.stdin):

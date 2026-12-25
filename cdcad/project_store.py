@@ -11,6 +11,7 @@ import sys
 import time
 from pathlib import Path
 
+from . import team
 from ._common import CADError, atomic_bytes, document_path, json_bytes, read_json
 from .project_model import check_manifest, compile_project, inside, segment_file
 
@@ -150,8 +151,30 @@ def state_files(state):
     return {"project.json": m, **{document_path(e["path"]).as_posix(): state["segments"][n] for n, e in m["segments"].items()}}
 
 
-def commit(root, before, after, action):
-    compile_project(root, after)
+def commit(root, before, after, action, ticket=None, who=None):
+    """Write an edit, holding the lock. When a team works here, only if nobody else holds the
+    parts it changes."""
+    compiled = compile_project(root, after)[0]
+    if not team.active(root):
+        if ticket:
+            raise CADError(f"No ticket {ticket} in this project", hint="cdcad project claim DIR PART gives one")
+        return write_edit(root, before, after, action, {"by": who} if who else {})
+    try:
+        old = compile_project(root, before)[0]
+    except CADError:
+        old = None  # repaired by this edit
+    parts = team.touched(before, after, old, compiled)
+    along = team.affected(compiled, parts)
+    with team.editing(root, ticket, who) as gate:
+        gate.check(parts, root)
+        who = who or (gate.claim or {}).get("who")
+        result = write_edit(root, before, after, action, {**({"by": who} if who else {}), "parts": parts})
+        if result["changed"]:
+            gate.record(action, result["revision"], Path(result["history"]).stem, parts, along)
+    return {**result, "parts": parts, **({"affected": along} if along else {})}
+
+
+def write_edit(root, before, after, action, about):
     old, new = state_files(before), state_files(after)
     writes = {p: value for p, value in new.items() if p not in old or old[p] != value}
     if not writes:
@@ -163,7 +186,7 @@ def commit(root, before, after, action):
     # Keep removed segment source files for recovery/reuse. Removal edits the manifest.
     stamp = history_stamp(root)
     history = root/METADATA_DIR/"history"/f"{stamp}-{revision(before)[:12]}.json"
-    atomic_bytes(history, json_bytes({"action": action, "before": before, "after_revision": revision(after)}))
+    atomic_bytes(history, json_bytes({"action": action, **about, "before": before, "after_revision": revision(after)}))
     backups = {p: old[p] if p in old else untracked_value(inside(root, p)) if inside(root, p).is_file() else None for p in writes}
     journal = {"action": action, "before": backups, "after": writes}
     journal_path = root/METADATA_DIR/"pending.json"
@@ -220,7 +243,7 @@ def history_entry(root, entry_id, current):
         record = read_json(Path(root).resolve()/METADATA_DIR/"history"/f"{entry_id}.json")
         stamp = datetime.strptime(entry_id.split("-")[0], STAMP_FORMAT)
         entry = {"id": entry_id, "time": stamp.isoformat(timespec="microseconds")+"Z", "action": record["action"],
-                 "before_revision": revision(record["before"]), "after_revision": record["after_revision"]}
+                 "before_revision": revision(record["before"]), "after_revision": record["after_revision"], **{k: record[k] for k in ("by", "parts") if k in record}}
     except (CADError, OSError, ValueError, KeyError, TypeError):
         return {"id": entry_id, "damaged": True}
     return entry
@@ -265,7 +288,7 @@ def history_snapshot(root, entry):
     return entry, before
 
 
-def mutate(root, operation, change, expected=None):
+def mutate(root, operation, change, expected=None, ticket=None, who=None):
     root = Path(root).resolve()
     with project_lock(root):
         before = load_state(root)
@@ -273,7 +296,7 @@ def mutate(root, operation, change, expected=None):
             raise CADError("Revision conflict: project changed since it was read")
         after = copy.deepcopy(before)
         change(after)
-        return commit(root, before, after, operation)
+        return commit(root, before, after, operation, ticket, who)
 
 
 def pointer_parent(document, pointer):
