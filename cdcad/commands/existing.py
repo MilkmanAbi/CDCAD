@@ -183,14 +183,16 @@ NUMBERS = {"start": 1, "rotate": 1, "angle": 1, "count": 1, "grid": 2, "directio
 WORDS_ONLY = {"on", "like", "profile", "text", "file", "layers", "ids"}
 
 
-def _edit_lengths(edit, unit):
-    """A JSON edit with its lengths in mm."""
+def _edit_lengths(edit, unit, factor=None):
+    """A JSON edit with its lengths in mm, or multiplied by ``factor``."""
+    factor = UNITS[unit] if factor is None else factor
+
     def length(value):
         if isinstance(value, list):
             return [length(v) for v in value]
         if isinstance(value, str) and not value.startswith("="):
             return parse(value, unit)
-        return value*UNITS[unit] if isinstance(value, (int, float)) and not isinstance(value, bool) else value
+        return value*factor if isinstance(value, (int, float)) and not isinstance(value, bool) else value
     result = {}
     for key, value in edit.items():
         if key == "where" and isinstance(value, dict):

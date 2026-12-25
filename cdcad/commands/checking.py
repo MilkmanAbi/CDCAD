@@ -38,7 +38,7 @@ def register(s):
 
 
 def check(args):
-    from ..spec import describe, judge
+    from ..spec import Named, describe, judge
     if args.make and (args.spec or args.against):
         raise CADError("--make writes a spec and goes with neither a spec nor --against")
     if not (args.make or args.spec or args.against):
@@ -69,7 +69,7 @@ def check(args):
         entry |= {key: value for key, value in (("percent", args.percent), ("allow_unscanned", args.allow_unscanned)) if value is not None}
         earlier = spec.get("matches", [])
         spec = {**spec, "matches": [*(earlier if isinstance(earlier, list) else [earlier]), entry]}
-    result = {"subject": label, **judge(mesh, spec, base)}
+    result = {"subject": label, **judge(mesh, spec, base, parts=Named(mesh) if len(getattr(mesh, "parts", [])) > 1 else None)}
     if image:
         from ..render import render_png
         scale, labels = UNITS[result["units"]], []

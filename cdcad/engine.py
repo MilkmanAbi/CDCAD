@@ -60,6 +60,10 @@ class Engine:
     def cache_salt(self):
         return geometry_cache_salt()
 
+    @property
+    def kernel(self):
+        return brep.available()
+
     def source(self, value):
         return (self.base / document_path(value)).resolve()
 
@@ -232,7 +236,7 @@ class Engine:
         if node["op"] == "modify":
             normalized["edits"] = [{**e, "profile": self.node_key("profiles", e["profile"])} if "profile" in e else e for e in node["edits"]]
         content = {"kind": kind, "node": normalized, "units": self.unit, "runtime": self.cache_salt,
-                   "tessellation": self.tessellation, "kernel": brep.available()}
+                   "tessellation": self.tessellation, "kernel": self.kernel}
         if "path" in node:
             path = self.source(node["path"])
             if not path.is_file():

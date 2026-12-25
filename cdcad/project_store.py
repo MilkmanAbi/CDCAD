@@ -11,14 +11,15 @@ import sys
 import time
 from pathlib import Path
 
-from ._common import CADError, atomic_bytes, document_path, json_bytes, read_json
+from . import team
+from ._common import CADError, atomic_bytes, document_path, json_bytes, read_json, suggest
 from .project_model import check_manifest, compile_project, inside, segment_file
 
 METADATA_DIR = ".cdcad"
 LOCK_WAIT = 10.0  # seconds to wait for other commands, which hold the lock for milliseconds
 IGNORED = (".cdcad/cache/", ".cdcad/project.lock", ".cdcad/commit.lock", ".cdcad/team.db*", ".cdcad/pending.json",
            ".cdcad/build-state.json", ".cdcad/last-build.json", "build/")
-_held = set()
+_held = {}
 if sys.platform == "win32":
     import msvcrt
 
@@ -95,27 +96,46 @@ def project_lock(root):
                 raise CADError(f"Project is locked by another command{_holder(lock)} for more than {LOCK_WAIT:g} s",
                                hint="try again; commands hold the lock for milliseconds, so that one may be stuck")
             time.sleep(random.uniform(0.001, 0.008))
-        _held.add(root)
+        _held[root] = held = Held(fd)
         try:
             old = root/METADATA_DIR/"project.lock"  # how versions before 0.7 lock
             if old.exists():
                 raise CADError(f"Project is locked by another command{_holder(old)}; after a crashed process "
                                "remove .cdcad/project.lock manually")
-            os.ftruncate(fd, 0)
-            os.lseek(fd, 0, os.SEEK_SET)
-            os.write(fd, str(os.getpid()).encode())
+            held.write()
             yield
         finally:
-            _held.discard(root)
+            _held.pop(root, None)
             _release(fd)
     finally:
         os.close(fd)
 
 
+class Held:
+    """The lock's file while it is ours: who has it, for those who wait in vain, and the id of the
+    newest edit, which saves listing the history."""
+
+    def __init__(self, fd):
+        self.fd = fd
+        os.lseek(fd, 0, os.SEEK_SET)
+        words = os.read(fd, 100).decode("ascii", "replace").split()
+        self.owner = words[0] if words else ""
+        self.newest = words[1] if len(words) > 1 and HISTORY_ID.fullmatch(words[1]) else None
+
+    def write(self, newest=None):
+        me = str(os.getpid())
+        if self.owner == me and newest in (None, self.newest):
+            return
+        self.owner, self.newest = me, newest or self.newest
+        os.ftruncate(self.fd, 0)
+        os.lseek(self.fd, 0, os.SEEK_SET)
+        os.write(self.fd, f"{me} {self.newest or ''}".encode())
+
+
 def _holder(lock):
     try:
-        owner = lock.read_text(encoding="ascii").strip()
-    except (OSError, UnicodeDecodeError):
+        owner = lock.read_text(encoding="ascii").split()[0]
+    except (OSError, UnicodeDecodeError, IndexError):
         owner = ""
     return f" (process {owner})" if owner.isdigit() else ""
 
@@ -141,8 +161,14 @@ def snapshot(root):
 
 def read_snapshot(root):
     """What ``snapshot`` returns, for callers that hold the lock."""
-    ids = history_ids(root)
-    return load_state(root), ids[-1] if ids else ""
+    held = _held.get(Path(root).resolve())
+    newest = held.newest if held else None
+    if newest is None:
+        ids = history_ids(root)
+        newest = ids[-1] if ids else ""
+        if held and newest:
+            held.write(newest)
+    return load_state(root), newest
 
 
 def state_files(state):
@@ -150,8 +176,31 @@ def state_files(state):
     return {"project.json": m, **{document_path(e["path"]).as_posix(): state["segments"][n] for n, e in m["segments"].items()}}
 
 
-def commit(root, before, after, action):
-    compile_project(root, after)
+def commit(root, before, after, action, ticket=None, who=None):
+    """Write an edit, holding the lock. When a team works here, only if nobody else holds the
+    parts it changes."""
+    compiled = compile_project(root, after)[0]
+    if not team.active(root):
+        if ticket:
+            raise CADError(f"No ticket {ticket} in this project", hint="cdcad project claim DIR PART gives one")
+        return write_edit(root, before, after, action, {"by": who} if who else {})
+    try:
+        old = compile_project(root, before)[0]
+    except CADError:
+        old = None  # repaired by this edit
+    parts = team.touched(before, after, old, compiled)
+    along = team.affected(compiled, parts)
+    with team.editing(root, ticket, who) as gate:
+        gate.check(parts, root)
+        who = who or (gate.claim or {}).get("who")
+        result = write_edit(root, before, after, action, {**({"by": who} if who else {}), "parts": parts})
+        if result["changed"]:
+            gate.record(action, result["revision"], Path(result["history"]).stem, parts, along)
+        news = gate.news(parts + along)
+    return {**result, "parts": parts, **({"affected": along} if along else {}), **({"news": news} if news else {})}
+
+
+def write_edit(root, before, after, action, about):
     old, new = state_files(before), state_files(after)
     writes = {p: value for p, value in new.items() if p not in old or old[p] != value}
     if not writes:
@@ -163,7 +212,9 @@ def commit(root, before, after, action):
     # Keep removed segment source files for recovery/reuse. Removal edits the manifest.
     stamp = history_stamp(root)
     history = root/METADATA_DIR/"history"/f"{stamp}-{revision(before)[:12]}.json"
-    atomic_bytes(history, json_bytes({"action": action, "before": before, "after_revision": revision(after)}))
+    if Path(root).resolve() in _held:
+        _held[Path(root).resolve()].write(history.stem)
+    atomic_bytes(history, json_bytes({"action": action, **about, "before": before, "after_revision": revision(after)}))
     backups = {p: old[p] if p in old else untracked_value(inside(root, p)) if inside(root, p).is_file() else None for p in writes}
     journal = {"action": action, "before": backups, "after": writes}
     journal_path = root/METADATA_DIR/"pending.json"
@@ -220,7 +271,7 @@ def history_entry(root, entry_id, current):
         record = read_json(Path(root).resolve()/METADATA_DIR/"history"/f"{entry_id}.json")
         stamp = datetime.strptime(entry_id.split("-")[0], STAMP_FORMAT)
         entry = {"id": entry_id, "time": stamp.isoformat(timespec="microseconds")+"Z", "action": record["action"],
-                 "before_revision": revision(record["before"]), "after_revision": record["after_revision"]}
+                 "before_revision": revision(record["before"]), "after_revision": record["after_revision"], **{k: record[k] for k in ("by", "parts") if k in record}}
     except (CADError, OSError, ValueError, KeyError, TypeError):
         return {"id": entry_id, "damaged": True}
     return entry
@@ -265,7 +316,43 @@ def history_snapshot(root, entry):
     return entry, before
 
 
-def mutate(root, operation, change, expected=None):
+def undo_parts(root, state, names):
+    """Put parts back to before their own newest change, leaving everything else. Returns the ids
+    of the history entries used."""
+    used = {}
+    place = lambda s, n: ((s["project"]["segments"].get(n), s["segments"].get(n)), s["project"]["assemblies"].get(n))
+    for name in names:
+        now = place(state, name)
+        if now == ((None, None), None):
+            raise CADError(f"Unknown part: {name}", hint=suggest(name, [*state["project"]["segments"], *state["project"]["assemblies"]]))
+        for entry in reversed(history_ids(root)):
+            try:
+                before = history_snapshot(root, entry)[1]
+            except CADError:
+                continue  # a damaged one says nothing about this part
+            if place(before, name) != now:
+                break
+        else:
+            raise CADError(f"{name} has no earlier version in the history")
+        restore_part(state, before, name)
+        used[name] = entry
+    return used
+
+
+def restore_part(state, before, name):
+    m, old = state["project"], before["project"]
+    if name in old["segments"]:
+        m["segments"][name] = copy.deepcopy(old["segments"][name])
+        state["segments"][name] = copy.deepcopy(before["segments"][name])
+        layer = old["segments"][name]["layer"]
+        m["layers"].setdefault(layer, copy.deepcopy(old["layers"].get(layer, {"enabled": True})))
+    elif name in old["assemblies"]:
+        m["assemblies"][name] = copy.deepcopy(old["assemblies"][name])
+    else:
+        raise CADError(f"{name} did not exist then", hint="project remove takes it out")
+
+
+def mutate(root, operation, change, expected=None, ticket=None, who=None):
     root = Path(root).resolve()
     with project_lock(root):
         before = load_state(root)
@@ -273,7 +360,7 @@ def mutate(root, operation, change, expected=None):
             raise CADError("Revision conflict: project changed since it was read")
         after = copy.deepcopy(before)
         change(after)
-        return commit(root, before, after, operation)
+        return commit(root, before, after, operation, ticket, who)
 
 
 def pointer_parent(document, pointer):

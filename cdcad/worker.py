@@ -6,6 +6,7 @@ import shlex
 import sys
 import time
 
+from . import team
 from ._common import CADError, error_report
 
 
@@ -96,6 +97,7 @@ def run_file(command_parser, execute, args):
 
 
 def serve(command_parser, execute):
+    team.shared = True
     source = getattr(sys.stdin, 'buffer', sys.stdin)
     for line in source:
         if not line.strip():

@@ -8,7 +8,7 @@ from ._common import CADError, UNITS, suggest
 from .units import convert, shown
 
 KINDS = ("hole", "hex", "slot", "pocket", "boss")
-TOP = {"units", "tolerance", "note", "size", "volume", "mass", "density", "pieces", "cavities", "wall", "fits", "features", "distances", "matches"}
+TOP = {"units", "tolerance", "note", "size", "volume", "mass", "density", "pieces", "cavities", "wall", "fits", "features", "distances", "matches", "clearances", "no_collisions"}
 FEATURE = {"name", "kind", "count", "at", "axis", "diameter", "across_flats", "size", "corner_radius", "depth", "height", "through", "tolerance",
            "position_tolerance"}
 AXES = {"x": (1, 0, 0), "y": (0, 1, 0), "z": (0, 0, 1)}
@@ -71,9 +71,10 @@ def _count(value, where):
 class Check:
     """Runs a spec on a mesh in mm. Everything it says is in the spec's own unit."""
 
-    def __init__(self, mesh, spec, base, unit=None):
+    def __init__(self, mesh, spec, base, unit=None, parts=None):
         _known(spec, TOP, "The spec")
         self.mesh, self.spec, self.base, self.results, self.features = mesh, spec, base, [], None
+        self.parts = parts  # of an assembly: parts[name] is a mesh, parts.names all of them, parts.direct the outermost
         self.unit = unit or spec.get("units", "mm")
         if self.unit not in UNITS:
             raise CADError(f"Unknown unit {self.unit!r}", hint=suggest(self.unit, UNITS))
@@ -139,6 +140,13 @@ class Check:
             self.feature(item, f"features[{number}]")
         for number, item in enumerate(spec.get("distances", [])):
             self.distance(item, f"distances[{number}]")
+        for key in ("features", "distances", "clearances"):
+            if not isinstance(spec.get(key, []), list):
+                raise CADError(f"{key} is a list in square brackets")
+        for number, item in enumerate(spec.get("clearances", [])):
+            self.clearance(item, f"clearances[{number}]")
+        if "no_collisions" in spec:
+            self.collisions(spec["no_collisions"])
         if "matches" in spec:
             for number, item in enumerate(spec["matches"] if isinstance(spec["matches"], list) else [spec["matches"]]):
                 self.matches(item, f"matches[{number}]")
@@ -322,6 +330,63 @@ class Check:
             value = float(np.linalg.norm(gap))
         self.judge(name, round(float(value), 4), limit, slack=2e-4)
 
+    def _solid(self, name, where):
+        from .mesh import to_manifold
+        if self.parts is None:
+            raise CADError(f"{where} compares parts, and this is a single one", hint="put it in the spec of an assembly, or check a 3MF or STEP file with several parts")
+        if name not in self.parts.names:
+            raise CADError(f"{where}: no part named {name!r} in it", hint=suggest(name, self.parts.names) or f"it has: {', '.join(self.parts.names[:40])}")
+        try:
+            return to_manifold(self.parts[name])
+        except CADError:
+            return None
+
+    def clearance(self, item, where):
+        """The narrowest gap between two parts of an assembly."""
+        _known(item, {"between", "gap"}, where)
+        pair = item.get("between")
+        if not isinstance(pair, list) or len(pair) != 2 or pair[0] == pair[1] or "gap" not in item:
+            raise CADError(f'{where} looks like {{"between": ["lid", "box"], "gap": {{"min": 0.2}}}}')
+        limit, name = limits(item["gap"], self.room, f"{where} gap"), f"gap {pair[0]} to {pair[1]}"
+        a, b = (self._solid(n, where) for n in pair)
+        if a is None or b is None:
+            self.say(name, "not measured", wanted=_wanted(*limit), why="only closed solids can be compared")
+            return
+        shared = _overlap(a, b)
+        if shared is not None:
+            self.say(name, "fail", wanted=_wanted(*limit), why="they run into each other", **self._shared(shared))
+            return
+        reach = float(np.linalg.norm(np.ptp(np.vstack([self.parts[n].bounds for n in pair]), axis=0)))
+        self.judge(name, shown(a.min_gap(b, reach), self.unit), limit)
+
+    def _shared(self, solid):
+        box = np.reshape(solid.bounding_box(), (2, 3))
+        return {"overlap_volume": shown(solid.volume(), self.unit, 3), "at": [shown(v, self.unit) for v in box.mean(axis=0)],
+                "overlap_size": [shown(v, self.unit) for v in np.ptp(box, axis=0)]}
+
+    def collisions(self, item):
+        """No two parts of an assembly may share space, except the pairs that are meant to."""
+        from itertools import combinations
+        item = {} if item is True else item
+        _known(item, {"except"}, "no_collisions")
+        meant = item.get("except", [])
+        if not isinstance(meant, list) or not all(isinstance(p, list) and len(p) == 2 for p in meant):
+            raise CADError('no_collisions is true, or {"except": [["lid", "box"]]}')
+        for name in {n for p in meant for n in p}:
+            self._solid(name, "no_collisions")
+        if self.parts is None:
+            self._solid("", "no_collisions")
+        solids = {n: self._solid(n, "no_collisions") for n in self.parts.direct}
+        closed = [n for n in solids if solids[n] is not None]
+        if len(closed) < len(solids):
+            self.say("no collisions", "not measured", why=f"only closed solids can be compared; not closed: {', '.join(n for n in solids if solids[n] is None)}")
+        pairs = [p for p in combinations(closed, 2) if sorted(p) not in [sorted(m) for m in meant]]
+        hits = [(p, s) for p in pairs if (s := _overlap(solids[p[0]], solids[p[1]])) is not None]
+        for (a, b), shared in hits:
+            self.say(f"{a} and {b} apart", "fail", why="they run into each other", **self._shared(shared))
+        if not hits and len(closed) == len(solids):
+            self.say("no collisions", "pass", measured=0, wanted="0", pairs=len(pairs))
+
     def matches(self, item, where):
         """Against a scan or another model."""
         from .compare import deviation, read_reference
@@ -370,9 +435,33 @@ class Check:
         self.say(f"matches {path.name}", "pass" if passed else "fail", measured=measured, wanted=f"at least {percent:g}% within {within:g}", **report, hint=hint)
 
 
-def judge(mesh, spec, base=".", unit=None):
+def _overlap(a, b):
+    """What two solids share, or None. Faces that only touch share nothing."""
+    one, two = np.reshape(a.bounding_box(), (2, 3)), np.reshape(b.bounding_box(), (2, 3))
+    if (one[1] <= two[0]).any() or (two[1] <= one[0]).any():
+        return None
+    shared = a ^ b
+    return shared if shared.volume() > max(1e-3, 1e-7*min(a.volume(), b.volume())) else None
+
+
+class Named:
+    """The parts of a loaded file, whose faces lie one part after the other in its mesh."""
+
+    def __init__(self, mesh):
+        self.mesh, self.ranges, start = mesh, {}, 0
+        for name, count in mesh.parts:
+            self.ranges[name] = (start, start := start + count)
+        self.names = self.direct = list(self.ranges)
+
+    def __getitem__(self, name):
+        import trimesh
+        used, faces = np.unique(self.mesh.faces[slice(*self.ranges[name])], return_inverse=True)
+        return trimesh.Trimesh(vertices=self.mesh.vertices[used], faces=faces.reshape(-1, 3), process=False)
+
+
+def judge(mesh, spec, base=".", unit=None, parts=None):
     """{"ok", counts, "results"}: ok only when everything was measured and holds."""
-    check = Check(mesh, spec, base, unit)
+    check = Check(mesh, spec, base, unit, parts)
     results = check.run()
     count = lambda what: sum(r["result"] == what for r in results)
     return {"ok": count("pass") == len(results), "units": check.unit, "passed": count("pass"), "failed": count("fail"),
