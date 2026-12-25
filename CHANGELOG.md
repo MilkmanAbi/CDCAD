@@ -9,6 +9,7 @@ New:
 - `cdcad adopt`: a mesh file becomes a recipe with its hole and boss sizes as parameters.
 - `cdcad trace` and the `trace` profile: outlines from logos, scans, and photos of flat objects on a sheet of paper.
 - `import` reads STEP files with the B-rep kernel and keeps them exact.
+- Parts: `inspect` lists the named parts of a 3MF or STEP file. `--part NAME` (inspect, render, features, modify, diff, adopt) and `part` on `import` pick one; `modify --part` keeps the others. `split` uses the file's own parts.
 - `cdcad render --labels` writes feature names on the picture. MCP tools `cdcad_features`, `cdcad_modify` and `cdcad_diff`.
 - `cdcad gui`: a local page on 127.0.0.1 where you edit a recipe, set its parameters, validate, build and preview it. It calls a JSON API that describes itself (`GET /api`, `GET /api/schema`); failures carry a stable `code` and a `hint`, and requests whose Host or Origin is not local are refused. `--no-browser` prints the address only; `--port 0` picks a free port.
 - `revolve` (full or partial turn of a hole-free profile on the axis side) and `loft` (sections with increasing z; ruled or smooth) are exact on the B-rep kernel. Other profiles stay on meshes.
@@ -19,6 +20,10 @@ Changed:
 
 Fixed:
 
+- 3MF: support objects, objects marked as not printable, and slicer modifiers were counted as material. They are left out and `inspect` says so.
+- STEP files with solids that touch could be read but not built. Each solid is now its own body.
+- Faceted STEP files of some meshes, and of any mesh with several bodies, read back as open shells.
+- STEP names with characters outside ASCII stopped the export.
 - A boolean whose surfaces crossed exactly at each other's corners, such as a countersink standing proud of its plate, could not be exported.
 
 Fixed (B-rep kernel):

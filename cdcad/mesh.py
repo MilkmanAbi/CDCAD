@@ -518,9 +518,12 @@ def load_model(file):
 
 
 def load_mesh(file, part=None):
-    """Everything in a file as one mesh in millimetres, or only the part with this name."""
+    """Everything in a file as one mesh in millimetres, or only the part with this name. Remarks
+    about what was left out are in its ``notes``."""
     model = load_model(file)
-    return model.mesh if part is None else model.part(part)
+    mesh = model.mesh if part is None else model.part(part)
+    mesh.notes = model.notes
+    return mesh
 
 
 def mesh_report(mesh, density=None):
@@ -539,11 +542,17 @@ def mesh_report(mesh, density=None):
     return report
 
 
-def export_bytes(mesh, path, allow_open=False, name=None, description=None, parts=None):
+def export_bytes(mesh, path, allow_open=False, name=None, description=None, parts=None, carried=()):
     """File contents of a mesh. ``parts``, (name, mesh) pairs that make up the mesh, stay separate
-    named objects in 3MF and STEP; other formats hold one model."""
-    valid_mesh(mesh, solid=not allow_open)
+    named objects in 3MF and STEP; other formats hold one model. ``carried`` names parts that a 3MF
+    may hold as they came, even if they are not solid."""
     suffix = Path(path).suffix.lower()
+    if suffix == ".3mf" and parts:
+        solid = [part for part, _ in parts if part not in carried]
+        for part, body in parts:
+            valid_mesh(body, solid=part in solid and not allow_open)
+    else:
+        valid_mesh(mesh, solid=not allow_open)
     if suffix[1:] not in EXPORT_FORMATS:
         raise CADError("Export extension must be one of " + ", ".join("." + f for f in EXPORT_FORMATS))
     if suffix == ".3mf":
@@ -558,7 +567,10 @@ def export_bytes(mesh, path, allow_open=False, name=None, description=None, part
         if suffix == ".stl":
             reloaded = trimesh.load_mesh(io.BytesIO(data), file_type="stl", process=True)
         else:
-            reloaded = read_3mf(io.BytesIO(data))
+            reloaded = read_3mf_model(io.BytesIO(data))
+            if parts:
+                reloaded.parts = [pair for pair in reloaded.parts if pair[0] in solid]
+            reloaded = reloaded.mesh
         if not reloaded.is_volume:
             raise CADError(f"Serialized {suffix[1:].upper()} is not solid after vertex merging/rounding; "
                            "adjust tangent contacts or tiny features, or explicitly allow open export",

@@ -147,3 +147,35 @@ def test_touching_step_solids_build(tmp_path):
     path.write_bytes(export_bytes(trimesh.util.concatenate([m for _, m in parts]), path, parts=parts))
     mesh = load_mesh(path)
     assert mesh.is_volume and np.isclose(mesh.volume, 2000) and mesh.body_count == 2
+
+
+def test_an_open_neighbour_does_not_stop_an_edit_but_the_edited_part_must_be_solid(tmp_path, capsys):
+    open_box = box([10, 10, 10], (40, 0, 0))
+    open_box.update_faces(np.arange(len(open_box.faces)) > 0)
+    parts = [("good", box([20, 10, 4])), ("torn", open_box)]
+    path, out = tmp_path/"two.3mf", tmp_path/"new.3mf"
+    path.write_bytes(export_bytes(trimesh.util.concatenate([m for _, m in parts]), path, allow_open=True, parts=parts))
+    code, report = run(capsys, "modify", path, "--part", "good", "--stretch", "x", "0", "5", "-o", out)
+    assert code == 0 and "torn" in report["notes"][0]
+    assert load_mesh(out, "good").is_volume and not load_mesh(out, "torn").is_volume
+    with pytest.raises(CADError, match="not a watertight"):
+        export_bytes(None, out, parts=parts, carried=["good"])
+
+
+def test_every_report_says_what_was_left_out(tmp_path, capsys):
+    path = tmp_path/"s.3mf"
+    path.write_bytes(three_mf(cube_xml(1) + cube_xml(2, 'type="support"'), '<item objectid="1"/><item objectid="2"/>').getvalue())
+    recipe = tmp_path/"r.json"
+    recipe.write_text(json.dumps({"version": 1, "solids": {"a": {"op": "import", "path": "s.3mf", "units": "mm"}},
+                                  "exports": [{"solid": "a", "path": "a.stl"}]}))
+    for command in (["inspect", path], ["features", path], ["features", recipe], ["diff", path, path],
+                    ["render", path, "-o", tmp_path/"a.png", "--size", "64"], ["adopt", path, "-o", tmp_path/"b.json"],
+                    ["modify", path, "--stretch", "x", "0", "1", "-o", tmp_path/"c.3mf"]):
+        code, report = run(capsys, *command)
+        assert code == 0 and "support object" in report["notes"][0], command
+
+
+def test_mcp_tools_take_a_part(tmp_path):
+    from cdcad.mcp import TOOLS
+    tools = {t["name"]: t["inputSchema"]["properties"] for t in TOOLS}
+    assert all("part" in tools[f"cdcad_{n}"] for n in ("render", "inspect", "features", "modify", "diff"))

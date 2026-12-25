@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .._common import CADError, atomic_bytes, json_bytes
 from ._output import add_output
-from .view import load_subject
+from .view import load_subject, with_notes
 
 EDIT_HELP = ("What to change, repeatable: 'hole1 diameter=5', 'hole1,hole2 remove', 'hole:3.2 diameter=4' (every 3.2 mm hole), "
              "'hole1 move=5,0,0', 'hole2 depth=8', 'boss1 height=12', 'top offset=2', '@10,5,0 diameter=4' (the one nearest "
@@ -106,7 +106,7 @@ def features(args):
     if image:
         atomic_bytes(image, render_png(mesh, title=label, labels=[(f.name, f.middle) for f in found.features]))
         result["image"] = str(image)
-    return result
+    return with_notes(result, mesh)
 
 
 VECTORS, FLAGS = ("move", "to"), ("remove",)
@@ -179,7 +179,7 @@ def modify(args):
         label = Path(args.input).name + ("" if args.part is None else f": {args.part}")
     else:
         before, label = load_subject(args.input, args.solid, args.set, args.base_dir, args.part)
-    notes, after = list(model.notes) if model else [], before
+    notes, after = [f"{note}; not in the new file either" for note in model.notes] if model else list(before.notes), before
     if model and len(model.parts) > 1 and args.part is None:
         notes.append(f"{len(model.parts)} parts became one object; use --part NAME to edit one and keep them all")
     if args.edit:
@@ -190,11 +190,14 @@ def modify(args):
     comparison = Comparison(before, after)
     if args.within:
         comparison.require_within(args.within)
-    parts, whole = None, after
+    parts, whole, carried = None, after, []
     if args.part is not None:  # the other parts go along unchanged
         parts = [(name, after if name == args.part else mesh) for name, mesh in model.parts]
         whole = trimesh.util.concatenate([mesh for _, mesh in parts])
-    data = export_bytes(whole, path, args.allow_open, parts=parts)
+        carried = [name for name, mesh in parts if name != args.part and not mesh.is_volume]
+        if carried and path.suffix.lower() == ".3mf":
+            notes.append(f"kept as they were, but not solid: {', '.join(carried[:8])}{' ...' if len(carried) > 8 else ''}")
+    data = export_bytes(whole, path, args.allow_open, parts=parts, carried=carried)
     atomic_bytes(path, data)
     changes = comparison.report()
     result = {"ok": True, "path": str(path), "units": "mm", "subject": label, **mesh_report(after),
@@ -217,7 +220,7 @@ def diff(args):
         result["image"] = str(image)
     if args.within:
         comparison.require_within(args.within)
-    return result
+    return with_notes(result, before, after)
 
 
 def _relative(file, folder):
@@ -263,8 +266,8 @@ def adopt(args):
     stem = re.sub(r"[^\w-]+", "-", source.stem).strip("-") or "part"
     recipe["exports"] = [{"solid": "part" if edits else "source", "path": f"{stem}-edited.stl"}]
     atomic_bytes(output, json_bytes(recipe))
-    return {"ok": True, "path": str(output), "params": params, "features": len(found.features),
-            "next": f"change the params (or use --set NAME=VALUE), then cdcad build {output.name} --out-dir out"}
+    return with_notes({"ok": True, "path": str(output), "params": params, "features": len(found.features),
+                       "next": f"change the params (or use --set NAME=VALUE), then cdcad build {output.name} --out-dir out"}, mesh)
 
 
 def _sheet(text):

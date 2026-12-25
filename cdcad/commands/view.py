@@ -39,13 +39,21 @@ def load_subject(input_path, solid=None, sets=(), base_dir=None, part=None):
         if name not in recipe["solids"]:
             from .._common import suggest
             raise CADError(f"No solid named {name!r}", hint=suggest(name, recipe["solids"]))
-        mesh = Engine(recipe, base).get("solids", name).copy()
+        engine = Engine(recipe, base)
+        mesh = engine.get("solids", name).copy()
         mesh.apply_scale(UNITS[recipe.get("units", "mm")])
+        mesh.notes = engine.notes
         return mesh, name
     if sets or solid:
         raise CADError("--solid and --set apply to recipe (.json) inputs")
     name = Path(input_path).name
     return load_mesh(Path(input_path), part), name if part is None else f"{name}: {part}"
+
+
+def with_notes(result, *meshes):
+    """The report, with what was left out or changed while loading its meshes."""
+    notes = list(dict.fromkeys(note for mesh in meshes for note in mesh.notes))
+    return {**result, "notes": notes} if notes else result
 
 
 def render(args):
@@ -62,5 +70,5 @@ def render(args):
         labels = [(f.name, f.middle) for f in detect(mesh).features]
     data = render_png(mesh, args.view, args.size, title=label, labels=labels)
     atomic_bytes(output, data)
-    return {"ok": True, "path": str(output), "view": args.view, "size": args.size, "subject": label,
-            "faces": len(mesh.faces), "extents": mesh.extents.tolist(), "units": "mm"}
+    return with_notes({"ok": True, "path": str(output), "view": args.view, "size": args.size, "subject": label,
+                       "faces": len(mesh.faces), "extents": mesh.extents.tolist(), "units": "mm"}, mesh)

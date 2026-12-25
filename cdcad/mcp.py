@@ -27,6 +27,8 @@ RECIPE_INPUT = {
 
 BOX = {"type": "array", "items": {"type": "number"}, "minItems": 6, "maxItems": 6}
 
+PART = {"type": "string", "description": "Only this part of a 3MF or STEP file with several (cdcad_inspect lists them)"}
+
 TOOLS = [
     {"name": "cdcad_guide", "title": "CDCAD guide",
      "description": "The one-page manual: workflow, recipe skeleton, conventions, expressions and every operation. "
@@ -52,7 +54,7 @@ TOOLS = [
      "description": "A PNG picture of a recipe solid (built in memory) or of a mesh file: iso, front, top and right "
                     "views by default. Use it to see what a recipe makes.",
      "inputSchema": {"type": "object", "properties": {
-         **RECIPE_INPUT, "mesh": {"type": "string", "description": "A mesh file to draw instead of a recipe"},
+         **RECIPE_INPUT, "mesh": {"type": "string", "description": "A mesh file to draw instead of a recipe"}, "part": PART,
          "solid": {"type": "string", "description": "Recipe solid (default: the first export)"},
          "view": {"type": "string", "enum": ["grid", "iso", "front", "back", "left", "right", "top", "bottom"]},
          "size": {"type": "integer", "minimum": 64, "maximum": 2048},
@@ -61,18 +63,19 @@ TOOLS = [
      "description": "Topology and measurements of an STL/3MF/OBJ/PLY/OFF/GLB file in mm; density (g/cm^3) adds "
                     "mass, bed [x, y, z] reports printer fit.",
      "inputSchema": {"type": "object", "required": ["path"], "properties": {
-         "path": {"type": "string"}, "density": {"type": "number", "exclusiveMinimum": 0},
+         "path": {"type": "string"}, "part": PART, "density": {"type": "number", "exclusiveMinimum": 0},
          "bed": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}}}},
     {"name": "cdcad_features", "title": "Find the features of a model",
      "description": "Holes, hexes, slots, pockets, bosses and flat faces of a mesh file or recipe, each with a name, size, "
                     "position, axis, depth and whether it goes through. Start here when changing an existing model.",
      "inputSchema": {"type": "object", "required": ["path"], "properties": {
-         "path": {"type": "string", "description": "A mesh file, or a recipe .json"}, "solid": {"type": "string", "description": "Recipe solid (default: the first export)"}}}},
+         "path": {"type": "string", "description": "A mesh file, or a recipe .json"}, "part": PART, "solid": {"type": "string", "description": "Recipe solid (default: the first export)"}}}},
     {"name": "cdcad_modify", "title": "Edit an existing model",
      "description": "Resize, move, deepen or remove named features, push flat faces, and stretch a part without distorting its "
                     "holes. Writes a new file and reports what changed. Names come from cdcad_features and refer to the input.",
      "inputSchema": {"type": "object", "required": ["path", "output"], "properties": {
          "path": {"type": "string", "description": "A mesh file, or a recipe .json"},
+         "part": {**PART, "description": "Edit only this part of the file; the others are kept"},
          "output": {"type": "string", "description": "File to write (.stl, .3mf, ...)"},
          "edits": {"type": "array", "items": FEATURE_EDIT},
          "stretch": {"type": "object", "required": ["axis", "at", "by"], "properties": {
@@ -83,7 +86,7 @@ TOOLS = [
      "description": "Volume added and removed, where, and which features changed, with a picture (green added, red removed). "
                     "Use it to check that an edit did what was asked and nothing else.",
      "inputSchema": {"type": "object", "required": ["before", "after"], "properties": {
-         "before": {"type": "string", "description": "A mesh file, or a recipe .json"}, "after": {"type": "string", "description": "A mesh file, or a recipe .json"}, "within": {**BOX, "description": "Fail if anything outside this box changed"},
+         "before": {"type": "string", "description": "A mesh file, or a recipe .json"}, "after": {"type": "string", "description": "A mesh file, or a recipe .json"}, "part": PART, "within": {**BOX, "description": "Fail if anything outside this box changed"},
          "tolerance": {"type": "number", "exclusiveMinimum": 0}, "image": {"type": "boolean", "description": "Default true"}}}},
     {"name": "cdcad_cli", "title": "Run any cdcad command",
      "description": "Run a cdcad command line (without the program name), e.g. [\"project\", \"build\", \"demo\"]. "
@@ -91,6 +94,10 @@ TOOLS = [
      "inputSchema": {"type": "object", "required": ["args"], "properties": {
          "args": {"type": "array", "items": {"type": "string"}}, "stdin": {"type": "string"}}}},
 ]
+
+
+def _part(arguments):
+    return ["--part", str(arguments["part"])] if arguments.get("part") else []
 
 
 def _recipe_args(arguments, argv):
@@ -138,18 +145,18 @@ class Server:
         if name == "cdcad_render":
             return self.render(arguments)
         if name == "cdcad_inspect":
-            argv = ["inspect", str(arguments["path"])]
+            argv = ["inspect", str(arguments["path"]), *_part(arguments)]
             if arguments.get("density"):
                 argv += ["--density", str(arguments["density"])]
             if arguments.get("bed"):
                 argv += ["--bed", *map(str, arguments["bed"])]
             return [{"type": "text", "text": json.dumps(self.run(argv))}]
         if name == "cdcad_features":
-            argv = ["features", str(arguments["path"])]
+            argv = ["features", str(arguments["path"]), *_part(arguments)]
             argv += ["--solid", str(arguments["solid"])] if arguments.get("solid") else []
             return [{"type": "text", "text": json.dumps(self.run(argv))}]
         if name == "cdcad_modify":
-            argv = ["modify", str(arguments["path"]), "-o", str(arguments["output"])]
+            argv = ["modify", str(arguments["path"]), "-o", str(arguments["output"]), *_part(arguments)]
             for edit in arguments.get("edits") or []:
                 argv += ["--edit", json.dumps(edit)]
             if arguments.get("stretch"):
@@ -165,7 +172,7 @@ class Server:
         raise KeyError(name)
 
     def diff(self, arguments):
-        argv = ["diff", str(arguments["before"]), str(arguments["after"])]
+        argv = ["diff", str(arguments["before"]), str(arguments["after"]), *_part(arguments)]
         argv += ["--within", *map(str, arguments["within"])] if arguments.get("within") else []
         argv += ["--tolerance", str(arguments["tolerance"])] if arguments.get("tolerance") else []
         if arguments.get("image") is False:
@@ -185,6 +192,7 @@ class Server:
             argv, stdin = _recipe_args(arguments, ["render"])
         if arguments.get("solid"):
             argv += ["--solid", arguments["solid"]]
+        argv += _part(arguments)
         argv += ["--view", arguments.get("view", "grid"), "--size", str(arguments.get("size", 800))]
         with tempfile.TemporaryDirectory() as folder:
             target = arguments.get("save_to") or os.path.join(folder, "preview.png")
