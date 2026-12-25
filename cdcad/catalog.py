@@ -365,6 +365,7 @@ op("solids", "import", "Mesh file (STL, 3MF, OBJ, PLY, OFF, GLB), or a STEP file
    "faces. For mesh files without a unit give `units`.",
    {"path": (STR, "Mesh or STEP file")},
    {"units": ({"enum": list(UNITS)}, "Units of the file's coordinates", "recipe units; mm for STEP"),
+    "part": (STR, "Only the part with this name, from a 3MF or STEP file with several (cdcad inspect lists them)", None),
     "repair": (BOOL, "Merge vertices, drop degenerate faces, fill simple holes", False)},
    ex(solids={"part": {"op": "import", "path": "samples/revolved-knob.stl"}}), group="files")
 for name, what in (("union", "Fuse solids into one"), ("difference", "Subtract every later solid from the first"),

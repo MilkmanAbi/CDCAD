@@ -223,7 +223,7 @@ Run `cdcad describe` for the list and `cdcad describe OP` for one operation's pr
 | `implicit` | `f`, `bounds` | `resolution` (largest side/80), `level` (0) |
 | `graph` | `f`, `x`, `y` | `base` (0), `samples` ([128, 128]) |
 | `heightfield` | `path`, `size`, `height` | `base` (1), `max_samples` (256), `invert` (false), `flip_y` |
-| `import` | `path` | `units` (recipe units; mm for STEP), `repair` (false) |
+| `import` | `path` | `units` (recipe units; mm for STEP), `part`, `repair` (false) |
 | `modify` | `input`, `edits` | see [Change an existing model](#change-an-existing-model) |
 | `stretch` | `input`, `axis`, `at`, `by` | |
 | `union` | `inputs` | — |

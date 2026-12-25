@@ -16,15 +16,18 @@ def register(s):
     r.add_argument("--solid", help="Recipe solid to draw (default: the first export)")
     r.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="Override a recipe parameter")
     r.add_argument("--base-dir", help="Resolve recipe input paths here (default: the recipe's folder)")
+    r.add_argument("--part", help="Draw only this part of a 3MF or STEP file with several")
     r.add_argument("--labels", action="store_true", help="Write the names of the detected holes and bosses on the picture")
     r.add_argument("--force", action="store_true", help="Replace an existing image")
 
 
-def load_subject(input_path, solid=None, sets=(), base_dir=None):
-    """(mesh in mm, label) for a mesh file or a recipe's solid."""
+def load_subject(input_path, solid=None, sets=(), base_dir=None, part=None):
+    """(mesh in mm, label) for a mesh file, one part of it, or a recipe's solid."""
     from .._common import UNITS
     from ..mesh import load_mesh
     if input_path == "-" or Path(input_path).suffix.lower() == ".json":
+        if part is not None:
+            raise CADError("--part applies to files with several parts; for a recipe use --solid")
         from ..engine import Engine
         from ..recipe import read_recipe
         recipe = read_recipe(input_path, sets)
@@ -41,7 +44,8 @@ def load_subject(input_path, solid=None, sets=(), base_dir=None):
         return mesh, name
     if sets or solid:
         raise CADError("--solid and --set apply to recipe (.json) inputs")
-    return load_mesh(Path(input_path)), Path(input_path).name
+    name = Path(input_path).name
+    return load_mesh(Path(input_path), part), name if part is None else f"{name}: {part}"
 
 
 def render(args):
@@ -51,7 +55,7 @@ def render(args):
         raise CADError("render writes PNG files; give an output ending in .png")
     if output.exists() and not args.force:
         raise CADError(f"Output exists: {output}; use --force to replace")
-    mesh, label = load_subject(args.input, args.solid, args.set, args.base_dir)
+    mesh, label = load_subject(args.input, args.solid, args.set, args.base_dir, args.part)
     labels = []
     if args.labels:
         from ..features import detect

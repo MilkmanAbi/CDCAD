@@ -462,7 +462,7 @@ def build(node, children, notes=None):
     if op in BREP_PRIMITIVES:
         return primitive(node)
     if op == "import":
-        return read_step(node["_file"], node["_scale"])
+        return read_step(node["_file"], node["_scale"], node.get("part"))
     if op == "extrude":
         return extruded(node["_profile"], node)
     if op in ("union", "difference", "intersection"):
@@ -493,39 +493,112 @@ def tessellate(shape, extent, angle=0.1, deflection=None):
     facets on curved faces."""
     _require()
     from OCP.BRepMesh import BRepMesh_IncrementalMesh
-    from OCP.BRep import BRep_Tool
-    from OCP.TopExp import TopExp_Explorer
-    from OCP.TopAbs import TopAbs_FACE, TopAbs_REVERSED
-    from OCP.TopoDS import TopoDS
-    from OCP.TopLoc import TopLoc_Location
     if deflection is None:
         deflection = max(extent, 1e-6)*1e-3
     with _quiet():
         BRepMesh_IncrementalMesh(shape, deflection, False, angle, True)
-    vertices, faces, offset = [], [], 0
-    explorer = TopExp_Explorer(shape, TopAbs_FACE)
-    while explorer.More():
-        face = TopoDS.Face(explorer.Current())
+    # One mesh per solid: parts of an assembly that touch must not fuse where they meet.
+    meshes = [_triangles(solid) for solid in _bodies(shape)]
+    meshes = [mesh for mesh in meshes if len(mesh.faces)]
+    if not meshes:
+        raise CADError("OpenCascade produced no triangles for the solid")
+    return meshes[0] if len(meshes) == 1 else trimesh.util.concatenate(meshes)
+
+
+def _bodies(shape):
+    """The solids of a shape, then shells outside any solid, then loose faces as one compound.
+    Together they hold every face, so nothing in a file is dropped."""
+    from OCP.BRep import BRep_Builder
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL, TopAbs_SOLID
+    from OCP.TopoDS import TopoDS_Compound
+
+    def find(*kinds):
+        result, explorer = [], TopExp_Explorer(shape, *kinds)
+        while explorer.More():
+            result.append(explorer.Current())
+            explorer.Next()
+        return result
+    bodies = find(TopAbs_SOLID) + find(TopAbs_SHELL, TopAbs_SOLID)
+    loose = find(TopAbs_FACE, TopAbs_SHELL)
+    if loose:
+        compound, builder = TopoDS_Compound(), BRep_Builder()
+        builder.MakeCompound(compound)
+        for face in loose:
+            builder.Add(compound, face)
+        bodies.append(compound)
+    return bodies
+
+
+class _Numbers:
+    """A number for each distinct edge or vertex, whichever way round it is used."""
+
+    def __init__(self):
+        self.seen, self.count = {}, 0
+
+    def of(self, shape):
+        same = self.seen.setdefault(hash(shape), [])
+        for other, number in same:
+            if other.IsSame(shape):
+                return number
+        self.count += 1
+        same.append((shape, self.count))
+        return self.count
+
+
+def _triangles(shape):
+    """The mesh of an already triangulated shape. Faces are joined along the edges they share, not
+    where points happen to coincide, so tiny faces cannot tear it."""
+    from OCP.BRep import BRep_Tool
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_REVERSED
+    from OCP.TopExp import TopExp, TopExp_Explorer
+    from OCP.TopLoc import TopLoc_Location
+    from OCP.TopoDS import TopoDS
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    edges, corners = _Numbers(), _Numbers()
+    points, faces, links, shared, offset = [], [], [], {}, 0
+    for face in _faces(shape):
         location = TopLoc_Location()
         triangulation = BRep_Tool.Triangulation_s(face, location)
-        if triangulation is not None:
-            transform = location.Transformation()
-            count = triangulation.NbNodes()
-            for i in range(1, count+1):
-                p = triangulation.Node(i).Transformed(transform)
-                vertices.append((p.X(), p.Y(), p.Z()))
-            reverse = face.Orientation() == TopAbs_REVERSED
-            for i in range(1, triangulation.NbTriangles()+1):
-                a, b, c = triangulation.Triangle(i).Get()
-                tri = [a-1+offset, b-1+offset, c-1+offset]
-                faces.append(tri[::-1] if reverse else tri)
-            offset += count
-        explorer.Next()
-    if not faces:
-        raise CADError("OpenCascade produced no triangles for the solid")
-    mesh = trimesh.Trimesh(vertices=np.asarray(vertices, dtype=float), faces=np.asarray(faces, dtype=np.int64),
-                           process=True)
-    # Tessellation puts zero-area triangles at sharp corners; they leave edges open, so drop them.
+        if triangulation is None:
+            continue
+        transform = location.Transformation()
+        for i in range(1, triangulation.NbNodes()+1):
+            p = triangulation.Node(i).Transformed(transform)
+            points.append((p.X(), p.Y(), p.Z()))
+        reverse = face.Orientation() == TopAbs_REVERSED
+        for i in range(1, triangulation.NbTriangles()+1):
+            a, b, c = triangulation.Triangle(i).Get()
+            faces.append((c-1+offset, b-1+offset, a-1+offset) if reverse else (a-1+offset, b-1+offset, c-1+offset))
+        explorer = TopExp_Explorer(face, TopAbs_EDGE)
+        while explorer.More():
+            edge = TopoDS.Edge(explorer.Current())
+            explorer.Next()
+            polygon = BRep_Tool.PolygonOnTriangulation_s(edge, triangulation, location)
+            if polygon is None:
+                continue
+            index, count = edges.of(edge), polygon.NbNodes()
+            ends = [corners.of(v) for v in (TopExp.FirstVertex_s(edge), TopExp.LastVertex_s(edge))]
+            for k in range(1, count+1):
+                key = ("corner", ends[0]) if k == 1 else ("corner", ends[1]) if k == count else (index, k)
+                node = polygon.Node(k)-1+offset
+                links.append((shared.setdefault(key, node), node))
+        offset += triangulation.NbNodes()
+    points, faces = np.asarray(points, dtype=float).reshape(-1, 3), np.asarray(faces, dtype=np.int64).reshape(-1, 3)
+    if len(links):
+        a, b = np.asarray(links).T
+        joined = connected_components(coo_matrix((np.ones(len(a), dtype=np.int8), (a, b)), shape=(offset, offset)), directed=False)[1]
+        first = np.unique(joined, return_index=True)[1]
+        whole = joined[faces]
+        whole = whole[(whole[:, 0] != whole[:, 1]) & (whole[:, 1] != whole[:, 2]) & (whole[:, 2] != whole[:, 0])]
+        mesh = trimesh.Trimesh(vertices=points[first], faces=whole, process=False)
+        mesh.remove_unreferenced_vertices()
+        if mesh.is_volume:
+            from .mesh import separate_corners
+            return separate_corners(mesh)
+    # Faces that share no edges (a poorly sewn file): join them by position instead.
+    mesh = trimesh.Trimesh(vertices=points, faces=faces, process=True)
     mesh.update_faces(mesh.nondegenerate_faces())
     mesh.remove_unreferenced_vertices()
     return mesh
@@ -579,24 +652,84 @@ def step_bytes(shape, scale, name):
     return data
 
 
-def read_step(file, scale=1.0):
-    """The shape in a STEP file, in millimetres times ``scale``."""
+def read_step_parts(file):
+    """The solids of a STEP file as (name, shape) pairs, placed as in the assembly, in millimetres."""
     if not available():
         raise CADError("Reading STEP files needs the OpenCascade B-rep kernel, which is not installed",
                        hint="pip install cdcad[brep]")
-    from OCP.gp import gp_Trsf, gp_Pnt
-    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
     from OCP.IFSelect import IFSelect_RetDone
-    from OCP.STEPControl import STEPControl_Reader
-    reader = STEPControl_Reader()
+    from OCP.STEPCAFControl import STEPCAFControl_Reader
+    from OCP.TCollection import TCollection_ExtendedString
+    from OCP.TDF import TDF_ChildIterator, TDF_Label
+    from OCP.TDataStd import TDataStd_Name
+    from OCP.TDocStd import TDocStd_Document
+    from OCP.TopLoc import TopLoc_Location
+    from OCP.XCAFDoc import XCAFDoc_DocumentTool, XCAFDoc_ShapeTool
+    document = TDocStd_Document(TCollection_ExtendedString("cdcad"))
+    reader = STEPCAFControl_Reader()
+    reader.SetNameMode(True)
     with _quiet():
-        done = reader.ReadFile(str(file)) == IFSelect_RetDone
-        if done:
-            reader.TransferRoots()
-            shape = reader.OneShape()
-    if not done or shape is None or shape.IsNull() or not _faces(shape):
+        done = reader.ReadFile(str(file)) == IFSelect_RetDone and reader.Transfer(document)
+    if not done:
         raise CADError(f"{file} has no solid that OpenCascade can read")
+
+    def label_name(label):
+        name = TDataStd_Name()
+        if label.FindAttribute(TDataStd_Name.GetID_s(), name):
+            return name.Get().ToExtString()
+        return None
+
+    def children(label):
+        result, iterator = [], TDF_ChildIterator(label)
+        while iterator.More():
+            result.append(iterator.Value())
+            iterator.Next()
+        return result
+
+    parts = []
+
+    def walk(label, location, name):
+        target = TDF_Label()
+        if XCAFDoc_ShapeTool.IsReference_s(label) and XCAFDoc_ShapeTool.GetReferredShape_s(label, target):
+            walk(target, location.Multiplied(XCAFDoc_ShapeTool.GetLocation_s(label)), label_name(target) or label_name(label) or name)
+        elif XCAFDoc_ShapeTool.IsAssembly_s(label):
+            for child in children(label):
+                if XCAFDoc_ShapeTool.IsComponent_s(child):
+                    walk(child, location, label_name(label) or name)
+        else:
+            shape = XCAFDoc_ShapeTool.GetShape_s(label)
+            if shape is None or shape.IsNull() or not _faces(shape):
+                return
+            shape = shape.Moved(location)
+            for solid in _bodies(shape):
+                parts.append((label_name(label) or name, solid))
+
+    for label in children(XCAFDoc_DocumentTool.ShapesLabel_s(document.Main())):
+        if XCAFDoc_ShapeTool.IsShape_s(label) and XCAFDoc_ShapeTool.IsFree_s(label):
+            walk(label, TopLoc_Location(), None)
+    if not parts:
+        raise CADError(f"{file} has no solid that OpenCascade can read")
+    return parts
+
+
+def read_step(file, scale=1.0, part=None):
+    """The shape in a STEP file, or one of its parts, in millimetres times ``scale``."""
+    from .mesh import Model
+    model = Model(read_step_parts(file))
+    if part is not None:
+        shape = model.part(part)
+    elif len(model.parts) == 1:
+        shape = model.parts[0][1]
+    else:
+        from OCP.BRep import BRep_Builder
+        from OCP.TopoDS import TopoDS_Compound
+        shape, builder = TopoDS_Compound(), BRep_Builder()
+        builder.MakeCompound(shape)
+        for _, solid in model.parts:
+            builder.Add(shape, solid)
     if scale != 1:
+        from OCP.gp import gp_Trsf, gp_Pnt
+        from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
         trsf = gp_Trsf()
         trsf.SetScale(gp_Pnt(0, 0, 0), float(scale))
         shape = BRepBuilderAPI_Transform(shape, trsf, True).Shape()

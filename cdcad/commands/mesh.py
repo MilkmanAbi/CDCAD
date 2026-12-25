@@ -10,6 +10,7 @@ def register(s):
     i = s.add_parser("inspect", help="Print mesh topology, bounds and volume; assumes coordinates are mm")
     i.set_defaults(handler=inspect)
     i.add_argument("input")
+    i.add_argument("--part", help="Only this part of a 3MF or STEP file with several")
     i.add_argument("--require-solid", action="store_true")
     i.add_argument("--bed", nargs=3, type=float, metavar=("X", "Y", "Z"),
                    help="Build volume in mm; reports whether the part fits as modeled and in any axis-aligned orientation")
@@ -60,16 +61,22 @@ def single_export(mesh, args):
 
 
 def inspect(args):
-    from ..mesh import load_mesh, mesh_report, valid_mesh
+    from ..mesh import load_model, mesh_report, valid_mesh
 
     if args.require_fit and not args.bed:
         raise CADError("--require-fit needs --bed")
     if args.density is not None and not args.density > 0:
         raise CADError("--density must be positive (g/cm^3)")
-    mesh = load_mesh(Path(args.input))
+    model = load_model(Path(args.input))
+    mesh = model.mesh if args.part is None else model.part(args.part)
     if args.require_solid:
         valid_mesh(mesh)
     report = {"ok": True, "units": "mm", **mesh_report(mesh, args.density)}
+    if len(model.parts) > 1 and args.part is None:
+        report["parts"] = [{"name": name, "size": body.extents.round(4).tolist(), "volume": round(float(body.volume), 4),
+                            "is_volume": bool(body.is_volume), "bounds": body.bounds.round(4).tolist()} for name, body in model.parts]
+    if model.notes:
+        report["notes"] = model.notes
     if args.bed:
         report["bed_fit"] = bed_fit(report["extents"], args.bed)
         if args.require_fit and not report["bed_fit"]["fits_any_orientation"]:
@@ -159,9 +166,11 @@ def solid_bodies(mesh):
 
 
 def split_mesh(args):
-    from ..mesh import export_bytes, load_mesh
+    from ..mesh import export_bytes, load_model
 
-    parts = solid_bodies(load_mesh(Path(args.input)))
+    model = load_model(Path(args.input))
+    named = len(model.parts) > 1
+    parts = [mesh for _, mesh in model.parts] if named else solid_bodies(model.mesh)
     pending = []
     for i, part in enumerate(parts):
         path = Path(args.out_dir).resolve()/f"part_{i:03d}.stl"
@@ -170,7 +179,10 @@ def split_mesh(args):
         pending.append((path, export_bytes(part, path, args.allow_open)))
     for path, data in pending:
         atomic_bytes(path, data)
-    return {"ok": True, "parts": [str(p) for p, _ in pending]}
+    result = {"ok": True, "parts": [str(p) for p, _ in pending]}
+    if named:
+        result["names"] = model.names
+    return result
 
 
 def svg_bytes(geom):

@@ -2184,6 +2184,11 @@
                 ],
                 "description": "Units of the file's coordinates"
               },
+              "part": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Only the part with this name, from a 3MF or STEP file with several (cdcad inspect lists them)"
+              },
               "repair": {
                 "type": "boolean",
                 "description": "Merge vertices, drop degenerate faces, fill simple holes",
