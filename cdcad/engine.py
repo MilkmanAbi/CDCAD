@@ -131,6 +131,10 @@ class Engine:
             ok = True
         elif op == "extrude":
             ok = not node.get("twist") and node.get("scale", 1) == 1 and not node.get("top")                 and not node.get("bottom")
+        elif op == "revolve":
+            ok = self.exact_outline(node["profile"], x_only=True)
+        elif op == "loft":
+            ok = self.exact_sections(node["sections"]) and not node.get("samples") and not node.get("steps")
         elif op in ("union", "difference", "intersection"):
             ok = all(self.brep_ok("solids", ref) for ref in node["inputs"])
         elif op in ("transform", "mirror", "fillet", "chamfer"):
@@ -143,13 +147,32 @@ class Engine:
         self.brep_flags[key] = ok
         return ok
 
+    def exact_outline(self, profile, x_only=False):
+        """True when a profile is one polygon without holes (and, for a revolve, X >= 0)."""
+        from shapely.geometry import Polygon
+        geom = self.get("profiles", profile)
+        if not isinstance(geom, Polygon) or len(geom.interiors):
+            return False
+        return not x_only or geom.bounds[0] >= 0
+
+    def exact_sections(self, sections):
+        """True when every loft section is an exact outline at increasing heights."""
+        zs = [section["z"] for section in sections]
+        if any(b <= a for a, b in zip(zs, zs[1:])):
+            return False
+        return all(self.exact_outline(section["profile"]) for section in sections)
+
     def shape(self, kind, name):
         """The OpenCascade shape of a B-rep solid (see brep_ok), built from its inputs."""
         if (kind, name) in self.shapes:
             return self.shapes[(kind, name)]
         node = dict(self.recipe[kind][name])
-        if node["op"] == "extrude":
+        if node["op"] in ("extrude", "revolve"):
             node["_profile"] = self.get("profiles", node["profile"])
+            children = []
+        elif node["op"] == "loft":
+            node["_sections"] = [(self.get("profiles", section["profile"]), section["z"])
+                                 for section in node["sections"]]
             children = []
         elif node["op"] in ("union", "difference", "intersection"):
             children = [self.shape(kind, ref) for ref in node["inputs"]]

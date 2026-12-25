@@ -278,7 +278,8 @@ op("solids", "revolve", "Turn a profile around the Z axis. Profile X is the radi
    {"angle": ({"type": "number", "exclusiveMinimum": 0, "maximum": 360}, "Sweep angle in degrees; less than 360 leaves flat ends", 360),
     "segments": (INT, "Sides for a full turn", 96)},
    ex({"p": {"op": "polygon", "points": [[0, 0], [18, 0], [18, 3], [12, 3], [12, 18], [0, 24]]}},
-      {"part": {"op": "revolve", "profile": "p"}}), group="from 2D")
+      {"part": {"op": "revolve", "profile": "p"}}), notes="With the B-rep kernel (pip install cdcad[brep]) a full or partial turn of a hole-free profile is exact; "
+         "otherwise it is a mesh turned in `segments` steps.", group="from 2D")
 op("solids", "loft", "Skin a solid through profiles at increasing Z heights (one hole-free outline each).",
    {"sections": (array({"type": "object", "properties": {"profile": REF, "z": NUM}, "required": ["profile", "z"],
                         "additionalProperties": False}, 2), "[{profile, z}, ...] with strictly increasing z")},
@@ -287,7 +288,8 @@ op("solids", "loft", "Skin a solid through profiles at increasing Z heights (one
     "steps": ({"type": "integer", "minimum": 1, "maximum": 1000}, "Layers between two sections when smooth", 8)},
    ex({"a": {"op": "rectangle", "size": [30, 30]}, "b": {"op": "circle", "radius": 8}},
       {"part": {"op": "loft", "sections": [{"profile": "a", "z": 0}, {"profile": "b", "z": 25}]}}),
-   notes="Very different sections can self-intersect; nothing checks for that.", group="from 2D")
+   notes="Very different sections can self-intersect; nothing checks for that. With the B-rep kernel (pip install cdcad[brep]) the sections must be hole-free and rise in z; the sides are "
+         "then exact ruled or spline faces.", group="from 2D")
 op("solids", "sweep", "Sweep a profile along a 3D path: a list of `points` or a parametric `curve`. The profile's X "
    "and Y axes follow the path with rotation-minimising frames, or with `frame` up, keep Y towards the `up` "
    "vector (best for helices: threads, springs). `closed` joins the ends into a ring.",
