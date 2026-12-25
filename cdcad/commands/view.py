@@ -9,13 +9,14 @@ def register(s):
                      description="Draw a PNG preview. A .json input is a recipe: the solid is built in memory and "
                                  "nothing else is written.")
     r.set_defaults(handler=render)
-    r.add_argument("input", help="Mesh file (.stl .3mf .obj .ply .off .glb) or recipe .json (- for stdin)")
+    r.add_argument("input", help="Mesh file (.stl .3mf .obj .ply .off .glb, .step with the B-rep kernel) or recipe .json (- for stdin)")
     r.add_argument("-o", "--output", required=True, help="PNG file to write")
     r.add_argument("--view", default="grid", help="grid (iso, front, top, right), iso, front, back, left, right, top or bottom")
     r.add_argument("--size", type=int, default=900, help="Image width and height in pixels (default 900)")
     r.add_argument("--solid", help="Recipe solid to draw (default: the first export)")
     r.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="Override a recipe parameter")
     r.add_argument("--base-dir", help="Resolve recipe input paths here (default: the recipe's folder)")
+    r.add_argument("--labels", action="store_true", help="Write the names of the detected holes and bosses on the picture")
     r.add_argument("--force", action="store_true", help="Replace an existing image")
 
 
@@ -51,7 +52,11 @@ def render(args):
     if output.exists() and not args.force:
         raise CADError(f"Output exists: {output}; use --force to replace")
     mesh, label = load_subject(args.input, args.solid, args.set, args.base_dir)
-    data = render_png(mesh, args.view, args.size, title=label)
+    labels = []
+    if args.labels:
+        from ..features import detect
+        labels = [(f.name, f.middle) for f in detect(mesh).features]
+    data = render_png(mesh, args.view, args.size, title=label, labels=labels)
     atomic_bytes(output, data)
     return {"ok": True, "path": str(output), "view": args.view, "size": args.size, "subject": label,
             "faces": len(mesh.faces), "extents": mesh.extents.tolist(), "units": "mm"}

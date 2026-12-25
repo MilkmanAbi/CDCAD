@@ -19,10 +19,10 @@ from ._profiles import (
     arch_opening, arch_profile, corner_radius, frame_profile, panel_cutouts, polygonal,
     read_dxf, read_svg, slot_profile, svg_path_geometry,
 )
-from . import brep, generate
+from . import brep, features, generate
 from .graph import validate_graph
 from .mesh import (
-    boolean, bounds_anchor, clean_mesh, cut_mesh, heightfield, load_mesh,
+    STEP_INPUTS,     boolean, bounds_anchor, clean_mesh, cut_mesh, heightfield, load_mesh,
     loft, planar_solid, transform_mesh, valid_mesh,
 )
 
@@ -142,6 +142,8 @@ class Engine:
             ok = False  # an explicit number of facets asks for flat sides, which only the mesh has
         elif op in brep.BREP_PRIMITIVES:
             ok = True
+        elif op == "import":  # a STEP file holds exact faces; a mesh file does not
+            ok = Path(node["path"]).suffix.lower() in STEP_INPUTS and not node.get("repair", False)
         elif op == "extrude":
             ok = not node.get("twist") and node.get("scale", 1) == 1 \
                 and not node.get("top") and not node.get("bottom")
@@ -190,6 +192,9 @@ class Engine:
             children = []
         elif node["op"] in ("union", "difference", "intersection"):
             children = [self.shape(kind, ref) for ref in node["inputs"]]
+        elif node["op"] == "import":
+            node["_file"], node["_scale"] = self.source(node["path"]), self.import_scale(node)
+            children = []
         elif node["op"] in brep.BREP_PRIMITIVES:
             children = []
         else:
@@ -197,6 +202,11 @@ class Engine:
         result = brep.build(node, children, self.notes)
         self.shapes[(kind, name)] = result
         return result
+
+    def import_scale(self, node):
+        """From the file's coordinates to recipe units. STEP files are read in millimetres."""
+        own = "mm" if Path(node["path"]).suffix.lower() in STEP_INPUTS else self.unit
+        return UNITS[node.get("units", own)]/UNITS[self.unit]
 
     def node_key(self, kind, name):
         key = (kind, name)
@@ -300,6 +310,9 @@ class Engine:
             geom = get(n["input"]).buffer(n["distance"], join_style=n.get("join", "round"), quad_segs=16)
         elif op == "function":
             geom = generate.function_profile(n)
+        elif op == "trace":
+            from .trace import trace
+            geom, _ = trace(self.source(n["path"]), n)
         elif op == "curve":
             geom = generate.curve_profile(n)
         elif op == "regular_polygon":
@@ -397,6 +410,12 @@ class Engine:
             mesh = generate.torus(n)
         elif op in ("fillet", "chamfer"):
             mesh = generate.morph(get(n["input"]), n, op)
+        elif op == "modify":
+            remarks = []
+            mesh = features.modify(get(n["input"]), n["edits"], remarks)
+            self.add_notes(remarks)
+        elif op == "stretch":
+            mesh = features.stretch(get(n["input"]), n["axis"], n["at"], n["by"])
         elif op == "smooth":
             mesh = generate.smooth(get(n["input"]), n)
         elif op == "mirror":
@@ -418,7 +437,7 @@ class Engine:
             mesh = trimesh.creation.icosphere(subdivisions=n.get("subdivisions", 3), radius=n["radius"])
         elif op == "import":
             mesh = load_mesh(self.source(n["path"]))
-            mesh.apply_scale(UNITS[n.get("units", self.unit)]/UNITS[self.unit])
+            mesh.apply_scale(self.import_scale(n))
             if n.get("repair", False):
                 mesh = clean_mesh(mesh)
         elif op == "heightfield":

@@ -173,19 +173,12 @@ def split_mesh(args):
     return {"ok": True, "parts": [str(p) for p, _ in pending]}
 
 
-def section_mesh(args):
+def svg_bytes(geom):
+    """A profile as an SVG file in millimetres."""
     from shapely import affinity
 
-    from .._profiles import loops_fill, polygons
-    from ..mesh import load_mesh
+    from .._profiles import polygons
 
-    if Path(args.output).exists() and not args.force:
-        raise CADError("Section output exists; use --force")
-    section = load_mesh(Path(args.input)).section(plane_origin=[0, 0, args.z], plane_normal=[0, 0, 1])
-    if section is None:
-        raise CADError("Plane does not intersect mesh")
-    xy_loops = [loop[:, :2] for loop in section.discrete]
-    geom = loops_fill(xy_loops)
     # SVG's Y axis points down while the mesh's points up. Write -Y so the drawing
     # looks like the part seen from +Z, and so the SVG importer (flip_y by default)
     # restores the original handedness instead of returning a mirror image.
@@ -199,5 +192,19 @@ def section_mesh(args):
     svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{xmax-xmin}mm" height="{ymax-ymin}mm" '
            f'viewBox="{xmin} {ymin} {xmax-xmin} {ymax-ymin}">'
            f'<path fill-rule="evenodd" d="{" ".join(paths)}"/></svg>\n')
-    atomic_bytes(args.output, svg.encode())
+    return svg.encode()
+
+
+def section_mesh(args):
+    from .._profiles import loops_fill
+    from ..mesh import load_mesh
+
+    if Path(args.output).exists() and not args.force:
+        raise CADError("Section output exists; use --force")
+    section = load_mesh(Path(args.input)).section(plane_origin=[0, 0, args.z], plane_normal=[0, 0, 1])
+    if section is None:
+        raise CADError("Plane does not intersect mesh")
+    xy_loops = [loop[:, :2] for loop in section.discrete]
+    geom = loops_fill(xy_loops)
+    atomic_bytes(args.output, svg_bytes(geom))
     return {"ok": True, "path": str(Path(args.output).resolve()), "z": args.z, "area": geom.area}

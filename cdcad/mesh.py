@@ -38,7 +38,12 @@ def boolean(op, meshes):
         valid_mesh(m)
     if len(meshes) == 1:
         return meshes[0].copy()
-    return valid_mesh(getattr(trimesh.boolean, op)(meshes, engine="manifold", check_volume=True))
+    result = valid_mesh(getattr(trimesh.boolean, op)(meshes, engine="manifold", check_volume=True))
+    if len(result.faces) and result.edges_unique_length.min() < 1e-6*result.scale:
+        # Surfaces that cross exactly at each other's corners (a countersink standing proud of its
+        # plate) leave edges of no length, which fuse and tear the mesh when a file rounds them.
+        result = from_manifold(to_manifold(result).as_original().simplify(1e-6*result.scale))
+    return result
 
 
 def cut_mesh(mesh, origin, normal, cap=True):
@@ -68,8 +73,9 @@ def to_manifold(mesh):
     import manifold3d
     valid_mesh(mesh)
     result = manifold3d.Manifold(manifold3d.Mesh64(
-        vert_properties=np.ascontiguousarray(mesh.vertices, dtype=np.float64),
-        tri_verts=np.ascontiguousarray(mesh.faces, dtype=np.uint64)))
+        # Copies: Manifold's own arrays are read-only, and it does not take those back.
+        vert_properties=np.array(mesh.vertices, dtype=np.float64, order="C"),
+        tri_verts=np.array(mesh.faces, dtype=np.uint64, order="C")))
     if result.status() != manifold3d.Error.NoError:
         raise CADError(f"Manifold rejected the mesh: {result.status()}")
     return result
@@ -264,7 +270,8 @@ def heightfield(file, node):
     return valid_mesh(mesh)
 
 
-MESH_INPUTS = (".stl", ".obj", ".ply", ".off", ".glb", ".3mf")
+STEP_INPUTS = (".step", ".stp")
+MESH_INPUTS = (".stl", ".obj", ".ply", ".off", ".glb", ".3mf", *STEP_INPUTS)
 
 # 3MF is a zip of XML parts. Only the core specification's geometry is read: objects with
 # meshes or components, build items and their transforms, and the model unit. Colours,
@@ -399,11 +406,15 @@ def export_3mf(mesh):
 def load_mesh(file):
     file = Path(file)
     if file.suffix.lower() not in MESH_INPUTS:
-        raise CADError("Mesh input must be STL, OBJ, PLY, OFF, GLB or 3MF")
+        raise CADError("Mesh input must be STL, OBJ, PLY, OFF, GLB, 3MF or STEP")
     if not file.is_file():
         raise CADError(f"Mesh file not found: {file}")
     if file.suffix.lower() == ".3mf":
         mesh = read_3mf(file)
+    elif file.suffix.lower() in STEP_INPUTS:
+        from . import brep
+        shape = brep.read_step(file)
+        mesh = brep.tessellate(shape, brep.extent(shape))
     else:
         mesh = trimesh.load_scene(str(file), process=True).to_mesh()
     return valid_mesh(mesh, solid=False)

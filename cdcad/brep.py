@@ -52,7 +52,7 @@ class _quiet:
         return False
 
 BREP_PRIMITIVES = ("box", "cylinder", "cone", "sphere", "torus")
-BREP_OPS = BREP_PRIMITIVES + ("extrude", "revolve", "loft", "union", "difference", "intersection", "transform",
+BREP_OPS = BREP_PRIMITIVES + ("import", "extrude", "revolve", "loft", "union", "difference", "intersection", "transform",
                               "mirror", "cut", "fillet", "chamfer")
 
 
@@ -461,6 +461,8 @@ def build(node, children, notes=None):
     op = node["op"]
     if op in BREP_PRIMITIVES:
         return primitive(node)
+    if op == "import":
+        return read_step(node["_file"], node["_scale"])
     if op == "extrude":
         return extruded(node["_profile"], node)
     if op in ("union", "difference", "intersection"):
@@ -575,6 +577,30 @@ def step_bytes(shape, scale, name):
     finally:
         os.remove(path)
     return data
+
+
+def read_step(file, scale=1.0):
+    """The shape in a STEP file, in millimetres times ``scale``."""
+    if not available():
+        raise CADError("Reading STEP files needs the OpenCascade B-rep kernel, which is not installed",
+                       hint="pip install cdcad[brep]")
+    from OCP.gp import gp_Trsf, gp_Pnt
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+    from OCP.IFSelect import IFSelect_RetDone
+    from OCP.STEPControl import STEPControl_Reader
+    reader = STEPControl_Reader()
+    with _quiet():
+        done = reader.ReadFile(str(file)) == IFSelect_RetDone
+        if done:
+            reader.TransferRoots()
+            shape = reader.OneShape()
+    if not done or shape is None or shape.IsNull() or not _faces(shape):
+        raise CADError(f"{file} has no solid that OpenCascade can read")
+    if scale != 1:
+        trsf = gp_Trsf()
+        trsf.SetScale(gp_Pnt(0, 0, 0), float(scale))
+        shape = BRepBuilderAPI_Transform(shape, trsf, True).Shape()
+    return shape
 
 
 def volume(shape):

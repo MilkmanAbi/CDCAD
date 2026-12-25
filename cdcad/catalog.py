@@ -54,6 +54,21 @@ CUTOUT = {"oneOf": [{"type": "object", "additionalProperties": False,
 CURVE3 = {"type": "object", "additionalProperties": False, "required": ["x", "y", "z"], "properties": {
     "x": expr("t"), "y": expr("t"), "z": expr("t"), "t": RANGE,
     "samples": {"type": "integer", "minimum": 2, "maximum": 1000000}}}
+FEATURE_KIND = {"enum": ["hole", "hex", "slot", "pocket", "boss"]}
+FEATURE_EDIT = {"type": "object", "additionalProperties": False, "minProperties": 2, "properties": {
+    "feature": {"oneOf": [REF, array(REF)], "description": "Name(s) from cdcad features, e.g. hole1, top or [hole1, hole2]"},
+    "where": {"type": "object", "additionalProperties": False, "minProperties": 1, "properties": {
+        "kind": FEATURE_KIND, "diameter": POS, "tolerance": NONNEG, "axis": {"enum": ["x", "y", "z"]}},
+        "description": "Every feature that matches, instead of names; tolerance on diameter defaults to 2%"},
+    "near": {**vector(3), "description": "The hole or boss closest to this point, instead of a name"},
+    "diameter": {**POS, "description": "New diameter (across flats for hex)"},
+    "depth": {**POS, "description": "New depth of a hole that ends inside the part"},
+    "height": {**POS, "description": "New height of a boss"},
+    "move": {**vector(3), "description": "Shift by [dx, dy, dz], across the feature's axis"},
+    "to": {**vector(3), "description": "Move the axis to pass through this point"},
+    "remove": {"type": "boolean", "description": "Fill a hole, or take a boss off"},
+    "offset": {**NUM, "description": "For a face: push it out (positive) or in (negative), straight along its normal"},
+    "note": NOTE}}
 EDGE = {"type": "object", "additionalProperties": False, "minProperties": 1, "properties": {
     "fillet": POS, "chamfer": POS, "segments": {"type": "integer", "minimum": 1, "maximum": 256}}}
 TRANSFORM = {"translate": V3, "rotate": V3, "scale": V3, "matrix": vector(4, vector(4))}
@@ -178,6 +193,25 @@ op("profiles", "dxf", "Closed contours from a DXF file (lines, arcs, circles, el
    {"layers": (array(LITERAL), "Only these layers", None), "tolerance": (POS, "Curve flattening tolerance", 0.05)},
    ex({"p": {"op": "dxf", "path": "examples/drawing.dxf", "layers": ["OUTLINE"]}}, {"part": {"op": "extrude", "profile": "p", "height": 3}}),
    group="drawings")
+op("profiles", "trace", "Outline of what stands out in a picture: a logo, a scan, or a photo of a flat object lying on "
+   "a sheet of paper. The real size comes from the sheet, a known width or height, or the size of a pixel.",
+   {"path": (STR, "PNG, JPEG or other picture, relative to the recipe")},
+   {"sheet": (vector(2, POS), "Size of the sheet the object lies on, e.g. [210, 297] in mm for A4; also corrects a slanted view", None),
+    "width": (POS, "Real width of the traced shape", None), "height": (POS, "Real height of the traced shape", None),
+    "pixel_size": (POS, "Real size of one pixel (25.4/dpi mm for a scan)", None),
+    "corners": (vector(4, V2), "Where the sheet's corners are, as [x, y] pixels; found automatically if left out", None),
+    "threshold": ({"type": "number", "minimum": 0, "maximum": 1}, "Brightness between object and background", "automatic"),
+    "invert": (BOOL, "Trace the background's side instead", False), "holes": (BOOL, "Keep holes in the shape", True),
+    "largest": (BOOL, "Keep only the largest piece", False),
+    "min_area": (NONNEG, "Ignore specks smaller than this area", "0.02% of the largest shape"),
+    "blur": ({"type": "number", "minimum": 0, "maximum": 50}, "Smoothing before tracing, in pixels", 1),
+    "tolerance": (NONNEG, "Largest deviation when points are thinned out", "about a third of a pixel"),
+    "center": (BOOL, "Centre the outline on the origin", True)},
+   ex({"p": {"op": "trace", "path": "examples/bracket-photo.jpg", "sheet": [210, 297]}},
+      {"part": {"op": "extrude", "profile": "p", "height": 3}}),
+   notes="Give exactly one of sheet, width, height or pixel_size. A photo sees the top edge of a thick object, which is "
+         "nearer to the camera, so it traces a little too large: shoot from far away and straight above, and offset the "
+         "profile if needed. Depth is never guessed.", group="drawings")
 for name, what in (("union", "Merge profiles"), ("difference", "Subtract every later profile from the first"),
                    ("intersection", "Keep the area common to all profiles")):
     op("profiles", name, what + ".", {"inputs": (array(REF, 1 if name == "union" else 2), "Profile names")}, {},
@@ -327,9 +361,10 @@ op("solids", "heightfield", "Relief from a grayscale picture or a 2D .npy array 
    {"base": (POS, "Thickness under black", 1), "max_samples": ({"type": "integer", "minimum": 2, "maximum": 2048}, "Resample the longer side to at most this", 256),
     "invert": (BOOL, "White low, black high", False), "flip_y": (BOOL, "Flip rows (default: true for pictures, false for arrays)", None)},
    ex(solids={"part": {"op": "heightfield", "path": "examples/relief.png", "size": [60, 40], "height": 6}}), group="math")
-op("solids", "import", "Mesh file (STL, 3MF, OBJ, PLY, OFF, GLB). 3MF files carry their unit; for others give `units`.",
-   {"path": (STR, "Mesh file")},
-   {"units": ({"enum": list(UNITS)}, "Units of the file's coordinates", "recipe units"),
+op("solids", "import", "Mesh file (STL, 3MF, OBJ, PLY, OFF, GLB), or a STEP file with the B-rep kernel, which keeps its exact "
+   "faces. For mesh files without a unit give `units`.",
+   {"path": (STR, "Mesh or STEP file")},
+   {"units": ({"enum": list(UNITS)}, "Units of the file's coordinates", "recipe units; mm for STEP"),
     "repair": (BOOL, "Merge vertices, drop degenerate faces, fill simple holes", False)},
    ex(solids={"part": {"op": "import", "path": "samples/revolved-knob.stl"}}), group="files")
 for name, what in (("union", "Fuse solids into one"), ("difference", "Subtract every later solid from the first"),
@@ -371,6 +406,25 @@ op("solids", "hull", "Convex hull of one or more solids.", {},
    ex(solids={"a": {"op": "sphere", "radius": 5}, "b": {"op": "cylinder", "radius": 2, "height": 4},
               "c": {"op": "transform", "input": "b", "translate": [20, 0, 0]}, "part": {"op": "hull", "inputs": ["a", "c"]}}),
    notes="Give input or inputs.", group="modify")
+op("solids", "modify", "Edit the holes, bosses and flat faces of any solid by name, above all an imported STL: resize, "
+   "move, deepen or remove them, all in one go. Nothing else changes. `cdcad features FILE` lists the names.",
+   {"input": (REF, "Solid name"),
+    "edits": (array(FEATURE_EDIT), "[{feature | where | near, then diameter, depth, height, move, to, remove or offset}, ...]")}, {},
+   ex(solids={"old": {"op": "import", "path": "samples/enclosure.stl"},
+              "part": {"op": "modify", "input": "old", "edits": [{"where": {"kind": "hole"}, "diameter": 4},
+                                                                 {"feature": "top", "offset": 2}]}}),
+   notes="Names refer to the input solid, so one edit never renumbers the next; put everything about one feature in one edit. "
+         "A hole that already has the asked size is left alone. A moved or deepened hole keeps its flat bottom but not a "
+         "countersink, and a widened one clears the countersink it swallows. Faces are pushed after the holes, straight along their normal.",
+   group="edit existing")
+op("solids", "stretch", "Make a solid longer (or shorter) at one plane without scaling it: both sides keep their shape and "
+   "holes stay round.",
+   {"input": (REF, "Solid name"), "axis": ({"enum": ["x", "y", "z"]}, "Direction to stretch"),
+    "at": (NUM, "Position of the plane on that axis"), "by": (NUM, "Length to add; negative removes")}, {},
+   ex(solids={"old": {"op": "import", "path": "samples/enclosure.stl"},
+              "part": {"op": "stretch", "input": "old", "axis": "x", "at": 0, "by": 15}}),
+   notes="Pick a plane that misses the holes: whatever it cuts through is drawn out. Shortening needs the same cross-section "
+         "at both ends of the piece that goes.", group="edit existing")
 op("solids", "fillet", "Round the edges of any solid with a ball of `radius`: convex edges lose material, concave "
    "edges (where two parts meet) gain a smooth fillet, which blends a union into one organic piece.",
    {"input": (REF, "Solid name"), "radius": (POS, "Fillet radius")},
