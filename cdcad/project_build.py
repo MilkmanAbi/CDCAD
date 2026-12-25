@@ -11,9 +11,9 @@ from .project_store import METADATA_DIR, digest, load_state, project_lock, revis
 def project_build(root, *, segments=(), assemblies=(), layers=(), overrides=None,
                   out_dir=None, format="stl", rebuild=False, plan=False):
     """Plan or build selected project outputs using the workspace cache."""
-    from .build import recipe_source_paths
+    from .build import recipe_source_paths, solid_bytes
     from .engine import Engine
-    from .mesh import export_bytes, mesh_report
+    from .mesh import mesh_report
 
     if format not in EXPORT_FORMATS:
         raise CADError(f"Unsupported project export format: {format}")
@@ -85,7 +85,7 @@ def project_build(root, *, segments=(), assemblies=(), layers=(), overrides=None
                 continue
             mesh = engine.get("solids", job["solid"]).copy()
             mesh.apply_scale(UNITS[recipe["units"]])
-            data = export_bytes(mesh, path)
+            data = solid_bytes(engine, job["solid"], mesh, path, label=job["name"])
             report = {**job, "status": "built", "sha256": hashlib.sha256(data).hexdigest(), **mesh_report(mesh)}
             pending.append((path, data))
             outputs.append(report)
@@ -96,6 +96,8 @@ def project_build(root, *, segments=(), assemblies=(), layers=(), overrides=None
                   "parameters": params, "outputs": outputs, "trace": engine.trace,
                   "built": len(pending), "unchanged": len(outputs)-len(pending), "warnings": warnings,
                   "seconds": round(time.perf_counter()-started, 6)}
+        if engine.notes:
+            report["notes"] = list(engine.notes)
         atomic_bytes(state_path, json_bytes({"outputs": next_outputs}))
         atomic_bytes(root/METADATA_DIR/"last-build.json", json_bytes(report))
         return report

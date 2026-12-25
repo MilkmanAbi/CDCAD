@@ -40,6 +40,11 @@ def geometry_cache_salt():
             "platform": [platform.system(), platform.machine()]}
 
 
+# Properties that set how many flat sides a curved solid has. Given explicitly, the solid has that
+# many sides whichever kernel is installed. (Cylinders and cones do too, as exact flat faces.)
+FACET_COUNTS = {"torus": ("segments", "minor_segments"), "sphere": ("subdivisions",), "revolve": ("segments",)}
+
+
 class Engine:
     def __init__(self, recipe, base=None, cache_dir=None):
         self.recipe, self.base = recipe, Path(base) if base is not None else Path.cwd()
@@ -83,13 +88,15 @@ class Engine:
                         else:
                             with np.load(cache_file, allow_pickle=False) as archive:
                                 value = valid_mesh(trimesh.Trimesh(vertices=archive["vertices"], faces=archive["faces"], process=False), solid=False)
+                                self.add_notes(json.loads(str(archive["notes"])) if "notes" in archive else [])
                         hit = True
                     except Exception:
                         value = None  # Damaged cache entries are recomputed, never unpickled.
             if value is None:
+                remarks = len(self.notes)
                 if kind == "solids" and self.brep_ok(kind, name):
                     shape = self.shape(kind, name)
-                    # A segments count sets the facet angle, as in the mesh path (full turn / segments).
+                    # On a fillet, segments sets the facet angle, as in the mesh path (full turn / segments).
                     angle = 2*math.pi/node["segments"] if node.get("segments") else 0.1
                     if "angle" in self.tessellation:
                         angle = math.radians(self.tessellation["angle"])
@@ -102,7 +109,8 @@ class Engine:
                         data = value.wkb
                     else:
                         buffer = io.BytesIO()
-                        np.savez_compressed(buffer, vertices=value.vertices, faces=value.faces)
+                        np.savez_compressed(buffer, vertices=value.vertices, faces=value.faces,
+                                            notes=json.dumps(self.notes[remarks:]))
                         data = buffer.getvalue()
                     atomic_bytes(cache_file, data)
         except Exception as exc:
@@ -113,6 +121,9 @@ class Engine:
         self.trace.append({"kind": kind, "name": name, "op": node["op"],
                            "cache_hit": hit, "seconds": round(time.perf_counter()-start, 6)})
         return value
+
+    def add_notes(self, notes):
+        self.notes += [note for note in notes if note not in self.notes]
 
     def brep_ok(self, kind, name):
         """True when this solid can be built exactly with OpenCascade: its operation and every
@@ -127,10 +138,13 @@ class Engine:
         op = node["op"]
         if not brep.available() or op not in brep.BREP_OPS:
             ok = False
+        elif any(key in node for key in FACET_COUNTS.get(op, ())):
+            ok = False  # an explicit number of facets asks for flat sides, which only the mesh has
         elif op in brep.BREP_PRIMITIVES:
             ok = True
         elif op == "extrude":
-            ok = not node.get("twist") and node.get("scale", 1) == 1 and not node.get("top")                 and not node.get("bottom")
+            ok = not node.get("twist") and node.get("scale", 1) == 1 \
+                and not node.get("top") and not node.get("bottom")
         elif op == "revolve":
             ok = self.exact_outline(node["profile"], x_only=True)
         elif op == "loft":
@@ -201,7 +215,7 @@ class Engine:
         if "sections" in node:
             normalized["sections"] = [{**s, "profile": self.node_key("profiles", s["profile"])} for s in node["sections"]]
         content = {"kind": kind, "node": normalized, "units": self.unit, "runtime": self.cache_salt,
-                   "tessellation": self.tessellation}
+                   "tessellation": self.tessellation, "kernel": brep.available()}
         if "path" in node:
             path = self.source(node["path"])
             if not path.is_file():

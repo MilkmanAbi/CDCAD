@@ -78,6 +78,7 @@ def ex(profiles=None, solids=None, **extra):
     return {"profiles": profiles or {}, "solids": solids or {}, **extra}
 
 
+SIDES = "Number of flat sides (6 makes a hexagon); leave it out for a true curve with the B-rep kernel"
 SQUARE = {"op": "rectangle", "size": [20, 20]}
 
 # ---- profiles: 2D regions -------------------------------------------------------------
@@ -241,11 +242,11 @@ op("profiles", "frame", "Rectangular frame: outer size minus an inset of `border
 op("solids", "box", "Box centred on the origin.", {"size": (vector(3, POS), "[x, y, z]")}, {},
    ex(solids={"part": {"op": "box", "size": [30, 20, 10]}}), group="primitives")
 op("solids", "cylinder", "Cylinder along Z, centred on the origin.",
-   {"radius": (POS, "Radius"), "height": (POS, "Height")}, {"segments": (INT, "Sides", 96)},
+   {"radius": (POS, "Radius"), "height": (POS, "Height")}, {"segments": (INT, SIDES, 96)},
    ex(solids={"part": {"op": "cylinder", "radius": 8, "height": 20}}), group="primitives")
 op("solids", "cone", "Cone or frustum along Z, centred on the origin: `radius` at the bottom, `radius_top` at the top.",
    {"radius": (POS, "Bottom radius"), "height": (POS, "Height")},
-   {"radius_top": (NONNEG, "Top radius; 0 makes a point", 0), "segments": (INT, "Sides", 96)},
+   {"radius_top": (NONNEG, "Top radius; 0 makes a point", 0), "segments": (INT, SIDES, 96)},
    ex(solids={"part": {"op": "cone", "radius": 10, "radius_top": 4, "height": 15}}), group="primitives")
 op("solids", "sphere", "Sphere centred on the origin (an icosphere).",
    {"radius": (POS, "Radius")}, {"subdivisions": ({"type": "integer", "minimum": 0, "maximum": 7}, "Refinement level", 3)},
@@ -276,7 +277,7 @@ op("solids", "extrude", "Extrude a profile up from `z`. `twist` turns the top (d
 op("solids", "revolve", "Turn a profile around the Z axis. Profile X is the radius (X >= 0), profile Y becomes Z.",
    {"profile": (REF, "Profile name: one polygon without holes, X >= 0")},
    {"angle": ({"type": "number", "exclusiveMinimum": 0, "maximum": 360}, "Sweep angle in degrees; less than 360 leaves flat ends", 360),
-    "segments": (INT, "Sides for a full turn", 96)},
+    "segments": (INT, "Sides for a full turn, exactly as many as given; leave it out for a true curve with the B-rep kernel", 96)},
    ex({"p": {"op": "polygon", "points": [[0, 0], [18, 0], [18, 3], [12, 3], [12, 18], [0, 24]]}},
       {"part": {"op": "revolve", "profile": "p"}}), notes="With the B-rep kernel (pip install cdcad[brep]) a full or partial turn of a hole-free profile is exact; "
          "otherwise it is a mesh turned in `segments` steps.", group="from 2D")

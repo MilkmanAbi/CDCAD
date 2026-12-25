@@ -5,7 +5,7 @@ from pathlib import Path
 from ._common import CADError, EXPORT_FORMATS, UNITS, VERSION, atomic_bytes, document_path
 from .engine import Engine
 from .graph import dependencies
-from .mesh import export_bytes, mesh_report
+from .mesh import export_bytes, mesh_report, valid_mesh
 
 
 def recipe_source_paths(recipe, base):
@@ -115,6 +115,16 @@ def run_checks(recipe, engine, solids=None):
     return results
 
 
+def solid_bytes(engine, name, mesh, path, allow_open=False, label=None, description=None):
+    """The file contents of a solid; ``mesh`` is its mesh in millimetres. An exact B-rep solid
+    keeps its true curved faces in a STEP file."""
+    if Path(path).suffix.lower() in (".step", ".stp") and engine.brep_ok("solids", name):
+        from . import brep
+        valid_mesh(mesh, solid=not allow_open)
+        return brep.step_bytes(engine.shape("solids", name), UNITS[engine.unit], label or name)
+    return export_bytes(mesh, path, allow_open, name=label or name, description=description)
+
+
 def build(recipe, base, out_dir=None, targets=None, force=False, dry_run=False, cache_dir=None, *, protected_paths=(),
           warnings=None):
     engine = Engine(recipe, base, cache_dir=cache_dir)
@@ -148,13 +158,8 @@ def build(recipe, base, out_dir=None, targets=None, force=False, dry_run=False, 
     for exp, path in zip(exports, paths):
         mesh = engine.get("solids", exp["solid"]).copy()
         mesh.apply_scale(UNITS[engine.unit])
-        if path.suffix.lower() in (".step", ".stp") and engine.brep_ok("solids", exp["solid"]):
-            # An exact B-rep solid keeps its true curved faces in the STEP file.
-            from . import brep
-            data = brep.step_bytes(engine.shape("solids", exp["solid"]), UNITS[engine.unit], exp["solid"])
-        else:
-            data = export_bytes(mesh, path, exp.get("allow_open", False), name=exp["solid"],
-                                description=recipe.get("description"))
+        data = solid_bytes(engine, exp["solid"], mesh, path, exp.get("allow_open", False),
+                           description=recipe.get("description"))
         pending.append((path, data))
         reports.append({"solid": exp["solid"], "path": str(path), "sha256": hashlib.sha256(data).hexdigest(),
                         **mesh_report(mesh, density)})

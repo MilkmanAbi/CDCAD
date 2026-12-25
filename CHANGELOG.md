@@ -5,6 +5,18 @@ New:
 - `cdcad gui`: a local page on 127.0.0.1 where you edit a recipe, set its parameters, validate, build and preview it. It calls a JSON API that describes itself (`GET /api`, `GET /api/schema`); failures carry a stable `code` and a `hint`, and requests whose Host or Origin is not local are refused. `--no-browser` prints the address only; `--port 0` picks a free port.
 - `revolve` (full or partial turn of a hole-free profile on the axis side) and `loft` (sections with increasing z; ruled or smooth) are exact on the B-rep kernel. Other profiles stay on meshes.
 
+Changed:
+
+- A `segments` count on `cylinder`, `cone`, `torus` or `revolve` (and `subdivisions` on `sphere`) gives exactly that many flat sides with the B-rep kernel too. `segments: 6` was a hexagon on meshes and round on the kernel, so a nut pocket depended on what was installed. Leave the count out for a true curve.
+
+Fixed (B-rep kernel):
+
+- `cut` removed part of the kept side, or everything, when the plane's `origin` was far from the solid.
+- A fillet or chamfer that OpenCascade finished but that came out broken was accepted, and written to STEP. It is now checked and retried smaller, and STEP export refuses a solid that is not closed.
+- Cached geometry did not depend on whether the kernel was installed.
+- The note about a reduced fillet disappeared when the solid came from the cache.
+- A cone with equal radii failed. Projects wrote faceted STEP for exact solids.
+
 # 0.6.0
 
 New:

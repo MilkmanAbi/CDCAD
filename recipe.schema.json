@@ -1357,7 +1357,7 @@
                 "type": "integer",
                 "minimum": 3,
                 "maximum": 100000,
-                "description": "Sides",
+                "description": "Number of flat sides (6 makes a hexagon); leave it out for a true curve with the B-rep kernel",
                 "default": 96
               },
               "note": {
@@ -1400,7 +1400,7 @@
                 "type": "integer",
                 "minimum": 3,
                 "maximum": 100000,
-                "description": "Sides",
+                "description": "Number of flat sides (6 makes a hexagon); leave it out for a true curve with the B-rep kernel",
                 "default": 96
               },
               "note": {
@@ -1666,7 +1666,7 @@
                 "type": "integer",
                 "minimum": 3,
                 "maximum": 100000,
-                "description": "Sides for a full turn",
+                "description": "Sides for a full turn, exactly as many as given; leave it out for a true curve with the B-rep kernel",
                 "default": 96
               },
               "note": {
