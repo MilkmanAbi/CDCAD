@@ -99,31 +99,36 @@ class Members:
 
 # ---- results
 
-def store(t, project, name, checker, result, note, spec, version=None):
-    """Keep a result, one for each checker and part. Said in the log when it is news."""
-    old = t.db.execute("select * from results where part=? and checker=?", (name, checker)).fetchone()
-    version = version or project.version(name)
-    now = t.now()
-    event = old["event"] if old else None
-    if old is None or (old["version"], old["spec"], old["result"], old["note"]) != (version, spec, result, note):
-        event = t.log("result", who=checker, parts=[name], result=result, version=version, note=note or None)
-    t.db.execute("insert or replace into results values(?,?,?,?,?,?,?,?,?)", (name, checker, version, spec, result, note, project.revision, now, event))
+def store(t, project, name, checker, result, note, spec, version):
+    """Keep a result: the newest of each checker for each version of a part and its spec, so that a
+    late one about an old version replaces nothing. Said in the log when it is news."""
+    spec = spec or ""
+    old = t.db.execute("select * from results where part=? and checker=? and version=? and spec=?", (name, checker, version, spec)).fetchone()
+    if old is None or (old["result"], old["note"]) != (result, note):
+        t.log("result", who=checker, parts=[name], result=result, version=version, note=note or None)
+    t.db.execute("insert or replace into results values(?,?,?,?,?,?,?,?)", (name, checker, version, spec, result, note, project.revision, t.now()))
+    t.db.execute("delete from results where part=?1 and rowid not in (select rowid from results where part=?1 order by time desc limit 200)", (name,))
 
 
 def standing(t, project, names=None):
     """What is known about each part as it is now: pass, fail, not measured, stale or not checked."""
     rows, shown = {}, {}
-    for row in t.db.execute("select * from results"):
+    for row in t.db.execute("select * from results order by time desc"):
         rows.setdefault(row["part"], []).append(dict(row))
     for name in names or project.selection:
-        version, entry = project.version(name), {}
+        entry = {}
+        try:
+            version = project.version(name)
+        except CADError as exc:
+            shown[name] = {"check": "fail", "note": str(exc)}  # for example a missing file
+            continue
         try:
             wanted, mark = project.spec(name)
             broken = None
         except CADError as exc:
             wanted, mark, broken = None, "unreadable", str(exc)
         mine = rows.get(name, [])
-        valid = [r for r in mine if r["version"] == version and r["spec"] == mark]
+        valid = [r for r in mine if r["version"] == version and r["spec"] == (mark or "")]
         fails = [r for r in valid if r["result"] == "fail"]
         machine = [r for r in valid if r["checker"] == MACHINE]
         if broken:
@@ -145,15 +150,14 @@ def standing(t, project, names=None):
     return shown
 
 
-def report(root, name, version, result, note=None, who=None):
+def report(root, name, version, result, note, who):
     project = Project(root)
     project.known([name])
     current = project.version(name)
-    if version and (len(version) < 8 or not version.startswith(current) and not current.startswith(version)):
-        fresh = False
-    else:
-        fresh, version = True, current
-    who = who or "unnamed"
+    if len(version) < 8:
+        raise CADError(f"Not a version: {version}", hint="take it from project build, status or watch, whichever showed you the part")
+    fresh = version.startswith(current) or current.startswith(version)
+    version = current if fresh else version
     if who == MACHINE:
         raise CADError(f"'{MACHINE}' is the name for results of the written specs", hint="cdcad project verify runs them")
     with team.opened(root, create=True) as t, t.writing():
@@ -182,26 +186,27 @@ def verify(root, names=(), make=False, force=False, only_changed=False):
     if only_changed and team.active(root):
         with team.opened(root) as t:
             known = {(r["part"], r["version"], r["spec"]) for r in t.db.execute("select * from results where checker=?", (MACHINE,))}
-        chosen = [n for n in chosen if (n, project.version(n), _mark(project, n)) not in known]
+        chosen = [n for n in chosen if (n, _version(project, n), _mark(project, n)) not in known]
     for name in chosen:
         started = time.perf_counter()
-        line = {"part": name, "version": project.version(name)}
-        mark = "unreadable"
+        line, mark = {"part": name}, "unreadable"
         try:
+            line["version"] = project.version(name)
             spec, mark = project.spec(name)
             found = judge(project.mesh(name), {"units": project.recipe["units"], **spec}, project.root/SPECS, parts=project.members(name))
             wrong = [r for r in found["results"] if r["result"] != "pass"]
             line |= {"result": "pass" if found["ok"] else "fail" if found["failed"] else "not measured", "checks": len(found["results"])}
             if wrong:
                 line["problems"] = wrong[:10]
-        except CADError as exc:  # geometry that cannot be built, or a spec that cannot be read
+        except Exception as exc:  # noqa: BLE001  geometry that cannot be built, or a spec that makes no sense: the others go on
             line |= {"result": "fail", "checks": 0, "problems": [{"check": "build", "result": "fail", "why": str(exc)}]}
         lines.append((line, mark))
         line["seconds"] = round(time.perf_counter() - started, 3)
     if lines:
         with team.opened(root, create=True) as t, t.writing():
-            t.now()
             for line, mark in lines:
+                if "version" not in line:
+                    continue  # its files are missing, which every overview says by itself
                 store(t, project, line["part"], MACHINE, line["result"], "; ".join(map(said, line.get("problems", [])[:3])) or None, mark, line["version"])
     lines = [line for line, _ in lines]
     count = lambda what: sum(line["result"] == what for line in lines)
@@ -210,6 +215,13 @@ def verify(root, names=(), make=False, force=False, only_changed=False):
     if not lines and not only_changed:
         result |= {"ok": False, "note": f"There are no specs. Write {SPECS}/PART.json, or start from cdcad project verify DIR PART --make"}
     return result
+
+
+def _version(project, name):
+    try:
+        return project.version(name)
+    except CADError:
+        return None
 
 
 def _mark(project, name):
@@ -253,7 +265,7 @@ def ready(root):
     if not project.selection:
         raise CADError("The project has no enabled parts")
     if not team.active(root):
-        shown = {n: {"version": project.version(n), "check": "not checked"} for n in project.selection}
+        shown = {n: {"version": _version(project, n), "check": "not checked"} for n in project.selection}
         held = []
     else:
         with team.opened(root) as t:
@@ -314,7 +326,7 @@ def watch(root, since=None, part=None, wait=0, check=False):
         if team.shared and not found:
             result["retry_after"] = 5
         if part is None or any(e["kind"] == "edit" for e in found):
-            result["parts"] = {n: {k: v[k] for k in ("version", "check")} for n, v in standing(t, Project(root)).items()
+            result["parts"] = {n: {k: v[k] for k in ("version", "check") if k in v} for n, v in standing(t, Project(root)).items()
                                if any(n in e.get("parts", []) + e.get("affected", []) for e in found)}
         return result
 

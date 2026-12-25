@@ -62,13 +62,13 @@ def test_ready_needs_everything_and_one_fail_is_enough(root):
     seen = run("build", root, "--segment", "lid")["outputs"][0]["version"]
     assert run("report", root, "lid", "--result", "pass", "--version", seen, "--as", "ann")["now"]["check"] == "pass"
     assert run("ready", root)["ready"]
-    run("report", root, "lid", "--result", "fail", "--note", "too thin", "--as", "bob")
+    run("report", root, "lid", "--result", "fail", "--note", "too thin", "--version", verify.Project(root).version("lid"), "--as", "bob")
     assert run("ready", root)["open"]["lid"] | {"version": 0} == {"version": 0, "check": "fail", "by": ["bob"], "note": "too thin"}
-    run("report", root, "lid", "--result", "pass", "--as", "bob")
+    run("report", root, "lid", "--result", "pass", "--version", verify.Project(root).version("lid"), "--as", "bob")
     assert run("ready", root)["ready"]
-    run("report", root, "box", "--result", "pass", "--as", "ann")
+    run("report", root, "box", "--result", "pass", "--version", verify.Project(root).version("box"), "--as", "ann")
     run("set", root, "/solids/part/size/0", 41, "--segment", "box")
-    run("report", root, "box", "--result", "pass", "--as", "ann")  # an opinion does not replace the written spec
+    run("report", root, "box", "--result", "pass", "--version", verify.Project(root).version("box"), "--as", "ann")  # an opinion does not replace the written spec
     assert run("ready", root)["open"]["box"]["check"] == "stale"
     late = run("report", root, "lid", "--result", "pass", "--version", "0123456789ab", "--as", "bob")
     assert "stale already" in late["note"] and late["now"]["check"] == "pass"  # ann's still stands
@@ -142,7 +142,7 @@ def test_a_watcher_hears_of_an_edit_at_once(root):
 def test_a_checker_without_a_model_tells_the_editor(root):
     write(root, "box", {"size": [40, 30, 20]})
     ticket = run("claim", root, "box", "--as", "ann")["ticket"]
-    checker = python("import sys, json; from cdcad.cli import main; sys.exit(main(['project', 'watch', sys.argv[1], '--check', '--wait', '6']))", root)
+    checker = python("import sys, json; from cdcad.cli import main; sys.exit(main(['project', 'watch', sys.argv[1], '--check', '--wait', '60']))", root)
 
     def until(state):
         end = time.monotonic() + 20
@@ -155,8 +155,12 @@ def test_a_checker_without_a_model_tells_the_editor(root):
     told = run("set", root, "/solids/part/size/0", 40, "--segment", "box", "--ticket", ticket)
     assert told["news"][0]["result"] == "fail" and "wanted" in told["news"][0]["note"]
     until("pass")
-    report = json.loads(checker.communicate(timeout=30)[0])
-    assert report["ok"] and report["checks_run"] >= 2 and checker.returncode == 0
+    checker.kill()
+    checker.wait()
+    run("set", root, "/solids/part/size/0", 40.2, "--segment", "box", "--ticket", ticket)
+    report = run("watch", root, "--check", "--wait", 0)
+    assert not report["ok"] and report["checks_run"] == 1 and list(report["failing"]) == ["box"]
+    assert run("set", root, "/solids/part/size/0", 40, "--segment", "box", "--ticket", ticket)["news"]
     assert "news" not in run("set", root, "/solids/part/size/0", 40.5, "--segment", "box", "--ticket", ticket)
 
 
@@ -260,3 +264,67 @@ def test_the_mcp_tool(root):
     assert ask("release", ticket=ticket)["released"]
     with pytest.raises(cad.CADError, match="one part"):
         ask("modify", parts=["box", "lid"])
+
+
+def test_a_report_says_who_and_about_what(root):
+    version = run("status", root)["parts"] and verify.Project(root).version("lid")
+    for missing in (("--as", "bob"), ("--version", version)):
+        with pytest.raises(SystemExit):
+            run("report", root, "lid", "--result", "pass", *missing)
+
+
+def test_a_late_result_does_not_push_out_the_current_one(root):
+    old = verify.Project(root).version("lid")
+    run("set", root, "/solids/part/size/2", 2, "--segment", "lid")
+    new = verify.Project(root).version("lid")
+    run("report", root, "lid", "--result", "pass", "--version", new, "--as", "ann")
+    run("report", root, "lid", "--result", "fail", "--note", "thin", "--version", new, "--as", "bob")
+    run("report", root, "lid", "--result", "pass", "--version", old, "--as", "bob")
+    assert states(root)["lid"] == "fail"
+    run("set", root, "/solids/part/size/2", 3, "--segment", "lid")
+    assert states(root)["lid"] == "pass"  # as it was then, and as bob found it
+
+
+def test_a_slow_check_of_an_old_version(root, monkeypatch):
+    write(root, "box", {"size": [40, 30, 20]})
+    real, inside = verify.store, []
+
+    def late(*args, **kw):
+        if not inside:
+            inside.append(1)
+            args[0].db.execute("commit")
+            run("set", root, "/solids/part/size/0", 41, "--segment", "box")
+            assert run("verify", root)["failed"] == 1
+            args[0].db.execute("begin immediate")
+        return real(*args, **kw)
+    monkeypatch.setattr(verify, "store", late)
+    assert run("verify", root)["passed"] == 1
+    assert states(root)["box"] == "fail"
+
+
+def test_one_broken_part_does_not_hide_the_others(root, tmp_path):
+    trimesh.creation.box((5, 5, 5)).export(tmp_path/"c.stl")
+    run("put", root, "cube", "--file", tmp_path/"c.stl")
+    for name, spec in (("cube", {"pieces": 1}), ("box", {"size": [40, 30, 20]}), ("lid", {"clearances": 5}), ("both", {"no_collisions": {}})):
+        write(root, name, spec)
+    assert run("verify", root)["passed"] == 3 and states(root)["lid"] == "fail"
+    next((root/"assets").glob("cube-*")).unlink()
+    results = {r["part"]: r["result"] for r in run("verify", root)["results"]}
+    assert results == {"box": "pass", "lid": "fail", "both": "pass", "cube": "fail"}
+    shown = run("status", root)["checks"]
+    assert shown["box"]["check"] == "pass" and "not found" in shown["cube"]["note"] and shown["cube"]["check"] == "fail"
+    assert set(run("ready", root)["open"]) == {"lid", "cube"} and not run("watch", root, "--check", "--wait", 0)["ok"]
+
+
+def test_modify_respects_the_revision(root, monkeypatch):
+    from cdcad import project_parts
+    now = run("info", root)["revision"]
+    real = project_parts.mutate
+
+    def late(*args):
+        monkeypatch.setattr(project_parts, "mutate", real)
+        run("set", root, "/solids/part/size/0", 39, "--segment", "lid")
+        return real(*args)
+    monkeypatch.setattr(project_parts, "mutate", late)
+    with pytest.raises(cad.CADError, match="Revision conflict"):
+        run("modify", root, "box", "--edit", "top offset=2", "--if-revision", now)

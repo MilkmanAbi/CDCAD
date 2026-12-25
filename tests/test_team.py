@@ -52,7 +52,7 @@ def test_a_part_is_held_and_passed_on_in_order(root):
     for args in ((), ("--ticket", two["ticket"])):
         with pytest.raises(cad.CADError):
             deepen(root, "arch", 2, *args)
-    assert run("release", root, "--ticket", one["ticket"])["next_in_line"] == [two["ticket"]]
+    assert run("release", root, "--ticket", one["ticket"])["next_in_line"] == [two["claim"]]
     with pytest.raises(cad.CADError, match="over: released"):
         deepen(root, "arch", 3, "--ticket", one["ticket"])
     got = run("wait", root, "--ticket", two["ticket"], "--wait", "0")
@@ -178,7 +178,7 @@ def test_status_tells_who_and_what(root):
     a = run("claim", root, "arch", "--as", "one", "--for", "legs")
     run("claim", root, "arch", "--as", "two")
     shown = run("status", root)
-    assert shown["held"][0] | {} == {"ticket": a["ticket"], "who": "one", "parts": ["arch"], "for": "legs", "last_active": "0 s ago", "lease_left": "15 min"}
+    assert shown["held"][0] | {} == {"claim": a["claim"], "who": "one", "parts": ["arch"], "for": "legs", "last_active": "0 s ago", "lease_left": "15 min"}
     assert shown["queue"][0]["who"] == "two" and shown["free"] == ["base", "brace", "panel", "demo"] and "note" not in shown
     file = root/"segments/foundation/base.json"
     file.write_text(file.read_text().replace("110", "111"))
@@ -192,9 +192,8 @@ def test_tickets_that_are_not(root):
         deepen(root, "arch", 1, "--ticket", "arch-1")
     assert not team.active(root)
     run("claim", root, "arch")
-    with pytest.raises(cad.CADError, match="No ticket") as refused:
+    with pytest.raises(cad.CADError, match="No ticket"):
         deepen(root, "arch", 1, "--ticket", "arch-11")
-    assert "arch-1" in refused.value.hint
     for wrong in ("soon", "1s", "9999h"):
         with pytest.raises(cad.CADError):
             run("claim", root, "base", "--lease", wrong)
@@ -248,7 +247,7 @@ def test_eight_agents(root, same):
     assert [r for r in results if r[1]] == []
     assert len(store.history_ids(root)) - before == 48
     log = run_log(root)
-    order = [e["ticket"] for e in log if e["kind"] == "claimed"]
+    order = [e["claim"] for e in log if e["kind"] == "claimed"]
     assert len(order) == 24 and len(set(order)) == 24
     if same:
         assert order == sorted(order, key=lambda t: int(t.split("-")[1]))  # first come, first served
@@ -313,3 +312,42 @@ main(["project", "set", sys.argv[1], "/solids/part/note", '"x"', "--segment", "a
     assert process.wait(timeout=60) == 9
     assert "outside the log" in run("status", root)["note"]
     assert deepen(root, "arch", 2)["changed"] and "note" not in run("status", root)
+
+
+def test_nobody_sees_the_ticket_of_another(root):
+    one = run("claim", root, "arch", "--as", "one")
+    two = run("claim", root, "arch", "--as", "two")
+    seen = [json.dumps(two), json.dumps(run("status", root)), json.dumps(run("watch", root, "--since", 0, "--wait", 0))]
+    for wrong in ((), ("--ticket", two["ticket"]), ("--ticket", one["claim"]), ("--ticket", one["ticket"][:-1])):
+        with pytest.raises(cad.CADError) as refused:
+            deepen(root, "arch", 1, *wrong)
+        seen.append(f"{refused.value} {refused.value.hint}")
+    seen.append(json.dumps(run("release", root, "--ticket", two["ticket"])))
+    assert not any(one["ticket"] in text for text in seen) and one["claim"] == "arch-1" and one["ticket"].startswith("arch-1-")
+
+
+def test_a_person_can_end_a_stuck_claim(root):
+    held = run("claim", root, "arch", "--as", "stuck")
+    with pytest.raises(cad.CADError, match="Ending it stops"):
+        run("release", root, "--claim", held["claim"])
+    assert run("release", root, "--claim", held["claim"], "--force")["released"]
+    with pytest.raises(cad.CADError, match="ended by someone else"):
+        deepen(root, "arch", 1, "--ticket", held["ticket"])
+    with pytest.raises(cad.CADError):
+        run("release", root)
+
+
+def test_the_whole_project_means_every_edit(root):
+    everything = run("claim", root, "--all")
+    for edit in (("set", "/params/unused", "5"), ("layer", "extra")):
+        with pytest.raises(cad.CADError, match="holds the whole project"):
+            run(edit[0], root, *edit[1:])
+        assert run(edit[0], root, *edit[1:], "--ticket", everything["ticket"])["changed"]
+
+
+def test_waiting_with_a_granted_ticket_renews_it(root, clock):
+    held = run("claim", root, "arch", "--lease", "10m")
+    clock.ahead += 500
+    assert run("wait", root, "--ticket", held["ticket"], "--wait", 0)["granted"]
+    clock.ahead += 500
+    assert not run("claim", root, "arch")["granted"]

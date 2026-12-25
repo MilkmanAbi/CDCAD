@@ -20,9 +20,9 @@ MODEL_FILES = tuple("."+f for f in EXPORT_FORMATS)
 
 
 TEAM = """When several agents work on one project:
-  cdcad project claim demo arch --as builder-1 --for "wider span" --wait 60     gives a ticket such as arch-7
-  cdcad project set demo /solids/part/depth 16 --segment arch --ticket arch-7
-  cdcad project release demo --ticket arch-7
+  cdcad project claim demo arch --as builder-1 --for "wider span" --wait 60     gives a ticket such as arch-7-3fa1c2
+  cdcad project set demo /solids/part/depth 16 --segment arch --ticket arch-7-3fa1c2
+  cdcad project release demo --ticket arch-7-3fa1c2
 Agents on different parts never wait for each other. Claim all the parts you need in one command."""
 
 
@@ -155,7 +155,9 @@ def add_team_parsers(s):
     w.add_argument("--wait", default="60", metavar="TIME", help="Longest wait before answering (default 60s); you keep your place")
     r = s.add_parser("release", help="Give your parts to the next in line, or leave the queue")
     r.add_argument("directory")
-    r.add_argument("--ticket", required=True)
+    r.add_argument("--ticket")
+    r.add_argument("--claim", metavar="NAME", help="End somebody else's stuck claim, by its name from status")
+    r.add_argument("--force", action="store_true", help="Needed with --claim")
     o = s.add_parser("status", help="Who holds what, who waits, what is free, and which checks stand")
     o.add_argument("directory")
     l = s.add_parser("watch", help="Follow what others do: edits, claims and check results")
@@ -173,9 +175,9 @@ def add_team_parsers(s):
     t.add_argument("directory")
     t.add_argument("part")
     t.add_argument("--result", required=True, choices=["pass", "fail"])
-    t.add_argument("--version", metavar="KEY", help="The version you looked at, from project build, status or watch (default: the current one)")
+    t.add_argument("--version", metavar="KEY", required=True, help="The version you looked at, from project build, status or watch")
     t.add_argument("--note", metavar="TEXT", help="What you found; needed for a fail")
-    t.add_argument("--as", dest="who", metavar="NAME", help="Your name; one result is kept for each name and part")
+    t.add_argument("--as", dest="who", metavar="NAME", required=True, help="Your name; one result is kept for each name and part")
     y = s.add_parser("ready", help="Whether every enabled part and assembly passes its checks as it is now")
     y.add_argument("directory")
 
@@ -197,7 +199,7 @@ def modify_part(root, args):
         except CADError as exc:
             raise CADError("--stretch needs AXIS AT BY, for example --stretch x 0 10") from exc
         stretch = {"axis": args.stretch[0], "at": at, "by": by}
-    return modify(root, args.part, edits, stretch, args.ticket, args.who)
+    return modify(root, args.part, edits, stretch, args.ticket, args.who, args.if_revision)
 
 
 def known_segment(manifest, name):
@@ -224,7 +226,7 @@ def execute(args):
     if command == "wait":
         return team.wait(root, args.ticket, team.seconds(args.wait))
     if command == "release":
-        return team.release(root, args.ticket)
+        return team.release(root, args.ticket, args.claim, args.force)
     if command == "status":
         return team.status(root)
     if command in ("watch", "verify", "report", "ready"):

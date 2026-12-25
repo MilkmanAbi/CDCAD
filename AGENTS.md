@@ -25,7 +25,7 @@ Several agents on one project folder (`project.json`):
 
 1. `cdcad project status DIR`: what is free, what is held, what fails. `cdcad project features DIR PART` before you edit a part.
 2. `cdcad project claim DIR PART [PART ...] --as NAME --for "what" --wait 60`. Name every part you will change, in this one command. Keep the `ticket`.
-3. Not granted? `cdcad project wait DIR --ticket T`, again and again, or work on a free part. Never edit the files by hand to get around it.
+3. Not granted? `cdcad project wait DIR --ticket T`, again and again. You may work on a free part meanwhile, but ask at least every 5 minutes or you lose your place, and take up your turn within 2 minutes. Never edit the files by hand to get around it.
 4. Edit with `--ticket T` on every command. Read `affected` and `news` in the answers. Read the part again after waiting: `changed_while_waiting`.
 5. `cdcad project verify DIR PART`, then `cdcad project release DIR --ticket T`. Release as soon as you stop editing.
 6. Checking for others: `cdcad project watch DIR --since N`, look at the part, `cdcad project report DIR PART --version V --result pass|fail --note "..." --as NAME`. No claim needed.

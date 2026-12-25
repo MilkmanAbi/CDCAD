@@ -180,19 +180,19 @@ Agents, people and scripts can work on one project folder together. Nobody has t
 
 ```powershell
 cdcad project status demo                                               # who holds what, what is free, which checks stand
-cdcad project claim demo arch --as builder-1 --for "wider span" --wait 60   # gives a ticket, here arch-7
-cdcad project set demo /solids/part/depth 16 --segment arch --ticket arch-7
-cdcad project modify demo arch --edit "add hole on=front at=3,10 diameter=3 through" --ticket arch-7
-cdcad project release demo --ticket arch-7                              # the next in line gets it
+cdcad project claim demo arch --as builder-1 --for "wider span" --wait 60   # gives a ticket, here arch-7-3fa1c2
+cdcad project set demo /solids/part/depth 16 --segment arch --ticket arch-7-3fa1c2
+cdcad project modify demo arch --edit "add hole on=front at=3,10 diameter=3 through" --ticket arch-7-3fa1c2
+cdcad project release demo --ticket arch-7-3fa1c2                              # the next in line gets it
 ```
 
 - **Different parts never wait for each other.** Only the milliseconds of a write are taken in turns.
-- **The same part has a queue.** `claim` gives the part or a place in line; `wait` blocks until it is your turn (`--wait 60` answers after a minute at the latest, and you keep your place). First come, first served. The answer lists what changed while you waited.
+- **The same part has a queue.** `claim` gives the part or a place in line; `wait` blocks until it is your turn (`--wait 60` answers after a minute at the latest). First come, first served. Two limits keep the queue moving: ask again within 5 minutes or lose your place, and take up your turn within 2 minutes when it comes. The answer lists what changed while you waited.
 - **Claim everything you need in one command.** You get all of it or none, so two agents can't block each other for ever. `--ticket T` adds parts to a ticket only while they are free. `--all` takes the project. A part that doesn't exist yet can be claimed too, and assemblies are objects of their own.
 - **What an edit touches is worked out from the edit.** Changing `/params/span` needs every part that uses `span`. If somebody holds one of them, nothing is written, and the error names the holder and the command that claims it all. Parts that merely move along, because they are attached, don't hold you up; they are listed as `affected`.
 - **An edit without a ticket works while nobody holds the part.**
-- **Claims end by themselves** when they are unused for longer than `--lease` (15 minutes) *and* somebody waits for the part or edits it. The old ticket is refused from then on, so an agent that comes back late can't overwrite newer work. A turn that nobody takes up passes on after two minutes.
-- The ticket gives the right to edit; the name (`--as`) is only for others to read. This prevents accidents, it is not access control.
+- **Claims end by themselves** when they are unused for longer than `--lease` (15 minutes) *and* somebody waits for the part or edits it. The old ticket is refused from then on, so an agent that comes back late can't overwrite newer work. Every command with the ticket, `wait` included, renews the lease. To free a stuck claim sooner: `project release demo --claim arch-7 --force`.
+- Everybody sees the claim's name (`arch-7`); only its owner gets the ticket (`arch-7-3fa1c2`), which gives the right to edit. This prevents accidents, it is not access control.
 
 ### Checks while others edit
 
@@ -206,7 +206,7 @@ cdcad project report demo arch --result fail --note "legs too thin" --version 3f
 cdcad project ready demo                           # exit code 0 only when everything passes as it is now
 ```
 
-Every result belongs to one version of the part and of its spec. After any change to the part, its values, its files or what it is attached to, the result is `stale`, which never counts as a pass. One `fail` for the current version outweighs any pass. `ready` wants a current pass for every enabled part **and assembly**, because parts that are right on their own can still collide: `clearances` and `no_collisions` in an assembly's spec check that. The version to report on comes with `build`, `status` and `watch`.
+Every result belongs to one version of the part and of its spec. After any change to the part, its values, its files or what it is attached to, the result is `stale`, which never counts as a pass. One `fail` for the current version outweighs any pass, until the same checker takes it back. `ready` wants a current pass for every enabled part **and assembly**, because parts that are right on their own can still collide: `clearances` and `no_collisions` in an assembly's spec check that. The version to report on comes with `build`, `status` and `watch`.
 
 An edit made with a ticket brings `news`: what others found or changed around your parts since your last one. Checkers need no claim; `build --segment arch --out-dir checks` gives them the part to look at while the editor goes on.
 

@@ -238,13 +238,13 @@ A project can have many hands on it. Agents on different parts work side by side
 
 ```sh
 cdcad project claim demo arch --as builder-1 --wait 60    # the part, or a place in line; gives a ticket
-cdcad project modify demo arch --edit "add hole on=front at=3,10 diameter=3 through" --ticket arch-1
-cdcad project release demo --ticket arch-1                # next, please
+cdcad project modify demo arch --edit "add hole on=front at=3,10 diameter=3 through" --ticket arch-1-3fa1c2
+cdcad project release demo --ticket arch-1-3fa1c2                # next, please
 cdcad project watch demo --check --wait 8h                # meanwhile: re-check every change against its spec
 cdcad project ready demo                                  # does every part and assembly pass, as it is right now?
 ```
 
-A crashed or forgotten agent loses its claim when somebody else needs the part, and can't overwrite newer work afterwards. A check result counts only for the exact version it was made on, and an assembly's spec can demand that no two parts collide. Working alone, you never see any of this and it costs nothing.
+A crashed or forgotten agent loses its claim after 15 quiet minutes when somebody else needs the part, and can't overwrite newer work afterwards. A check result counts only for the exact version it was made on, and an assembly's spec can demand that no two parts collide. Working alone, you never see any of this and it costs nothing.
 
 ## From scripts and coding assistants
 

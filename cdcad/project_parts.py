@@ -42,7 +42,7 @@ def features(root, name, faces=6):
     return result | {"next": f"cdcad project modify DIR {name} --edit \"hole1 diameter=5\""}
 
 
-def modify(root, name, edits=(), stretch=None, ticket=None, who=None):
+def modify(root, name, edits=(), stretch=None, ticket=None, who=None, expected=None):
     """Add edits to a part. The new geometry is computed first, without holding anybody up; an edit
     that doesn't work changes nothing."""
     from .diff import Comparison
@@ -78,7 +78,7 @@ def modify(root, name, edits=(), stretch=None, ticket=None, who=None):
             raise CADError(f"{name} was changed by someone else just now; nothing written", hint="look at it again, then repeat the edit. A claim keeps others off")
         state["segments"][name] = after["segments"][name]
         state["project"]["segments"][name] = after["project"]["segments"][name]
-    result = mutate(project.root, "modify", change, None, ticket, who)
+    result = mutate(project.root, "modify", change, expected, ticket, who)
     result |= convert({"units": "mm", "extents": new.extents.tolist(), "volume": float(new.volume),
                        "changes": {k: changes[k] for k in ("identical", "volume", "changed_bounds", "region_count", "features")}}, unit)
     if engine.notes:

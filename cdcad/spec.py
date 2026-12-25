@@ -140,9 +140,12 @@ class Check:
             self.feature(item, f"features[{number}]")
         for number, item in enumerate(spec.get("distances", [])):
             self.distance(item, f"distances[{number}]")
+        for key in ("features", "distances", "clearances"):
+            if not isinstance(spec.get(key, []), list):
+                raise CADError(f"{key} is a list in square brackets")
         for number, item in enumerate(spec.get("clearances", [])):
             self.clearance(item, f"clearances[{number}]")
-        if spec.get("no_collisions"):
+        if "no_collisions" in spec:
             self.collisions(spec["no_collisions"])
         if "matches" in spec:
             for number, item in enumerate(spec["matches"] if isinstance(spec["matches"], list) else [spec["matches"]]):
