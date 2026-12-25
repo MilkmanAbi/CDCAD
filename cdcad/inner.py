@@ -410,10 +410,93 @@ def cavities(mesh):
     return sorted(found, key=lambda c: -c["volume"])
 
 
-def thickness(mesh, budget=60_000_000):
+class Rays:
+    """Where rays first meet a set of triangles, found by walking through a grid of cells."""
+
+    def __init__(self, triangles):
+        self.v0, self.e1, self.e2 = triangles[:, 0], triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0]
+        low, high = triangles.min(axis=1), triangles.max(axis=1)
+        self.low = low.min(axis=0)
+        size = high.max(axis=0) - self.low
+        self.low = self.low - 1e-6*size.max()
+        size = size + 2e-6*size.max()
+        cell = (size.prod()/max(2*len(triangles), 64))**(1/3)
+        while True:  # coarser until the lists of triangles per cell stay short
+            self.shape = np.clip(np.ceil(size/cell).astype(int), 1, 256)
+            self.cell = size/self.shape
+            first = np.clip(((low - self.low)/self.cell - 1e-9).astype(int), 0, self.shape - 1)
+            last = np.clip(((high - self.low)/self.cell + 1e-9).astype(int), 0, self.shape - 1)
+            spans = last - first + 1
+            counts = spans.prod(axis=1)
+            if counts.sum() <= max(40*len(triangles), 2_000_000) or self.shape.max() == 1:
+                break
+            cell *= 1.5
+        owner = np.repeat(np.arange(len(triangles)), counts)
+        k = np.arange(len(owner)) - np.repeat(np.cumsum(counts) - counts, counts)
+        span = spans[owner]
+        cells = first[owner] + np.column_stack([k//(span[:, 1]*span[:, 2]), k//span[:, 2] % span[:, 1], k % span[:, 2]])
+        # A large slanted triangle has a big box; keep the cells its plane passes through.
+        normal = np.cross(self.e1, self.e2)[owner]
+        off = ((self.low + (cells + 0.5)*self.cell - self.v0[owner])*normal).sum(axis=1)
+        keep = np.abs(off) <= 0.5001*(np.abs(normal)*self.cell).sum(axis=1) + 1e-12
+        flat = np.ravel_multi_index(cells[keep].T, self.shape)
+        order = np.argsort(flat, kind="stable")
+        self.items = owner[keep][order]
+        self.start = np.searchsorted(flat[order], np.arange(self.shape.prod() + 1))
+
+    def first(self, points, ways, after=0.0, entering=None):
+        """Distance to the first triangle further than ``after`` along each ray, inf if there is
+        none. ``entering`` True counts only triangles met from outside, False only from inside."""
+        result = np.full(len(points), np.inf)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            inverse = 1/ways
+            t0, t1 = (self.low - points)*inverse, (self.low + self.shape*self.cell - points)*inverse
+            enter = np.fmax.reduce(np.fmin(t0, t1), axis=1, initial=0.0)
+            leave = np.fmin.reduce(np.fmax(t0, t1), axis=1)
+        rays = np.flatnonzero(enter <= leave)
+        here = np.clip(((points[rays] + enter[rays, None]*ways[rays] - self.low)/self.cell).astype(int), 0, self.shape - 1)
+        step = np.where(ways[rays] > 0, 1, -1)
+        edge = self.low + (here + (step > 0))*self.cell
+        with np.errstate(divide="ignore", invalid="ignore"):
+            border = np.where(ways[rays] == 0, np.inf, (edge - points[rays])*inverse[rays])
+            stride = np.where(ways[rays] == 0, np.inf, np.abs(self.cell*inverse[rays]))
+        slack = 1e-9*np.linalg.norm(self.cell*self.shape)
+        while len(rays):
+            cell = np.ravel_multi_index(here.T, self.shape)
+            count = self.start[cell + 1] - self.start[cell]
+            if count.any():
+                pair = np.repeat(np.arange(len(rays)), count)
+                item = self.items[np.arange(len(pair)) - np.repeat(np.cumsum(count) - count, count) + np.repeat(self.start[cell], count)]
+                o, d, e1, e2 = points[rays[pair]], ways[rays[pair]], self.e1[item], self.e2[item]
+                h = _cross(d, e2)
+                det = (e1*h).sum(axis=1)
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    s = o - self.v0[item]
+                    u = (s*h).sum(axis=1)/det
+                    q = _cross(s, e1)
+                    v = (d*q).sum(axis=1)/det
+                    t = (e2*q).sum(axis=1)/det
+                    hit = (u >= -1e-9) & (v >= -1e-9) & (u + v <= 1 + 1e-9) & (t > after)
+                    hit &= det != 0 if entering is None else (det > 0) == entering
+                np.minimum.at(result, rays[pair[hit]], t[hit])
+            axis = border.argmin(axis=1)
+            row = np.arange(len(rays))
+            reached = border[row, axis]
+            here[row, axis] += step[row, axis]
+            border[row, axis] += stride[row, axis]
+            go = (result[rays] > reached + slack) & (here[row, axis] >= 0) & (here[row, axis] < self.shape[axis])
+            rays, here, step, border, stride = rays[go], here[go], step[go], border[go], stride[go]
+        return result
+
+
+def _cross(a, b):
+    """np.cross for (n, 3) arrays, several times faster."""
+    return np.column_stack([a[:, 1]*b[:, 2] - a[:, 2]*b[:, 1], a[:, 2]*b[:, 0] - a[:, 0]*b[:, 2], a[:, 0]*b[:, 1] - a[:, 1]*b[:, 0]])
+
+
+def thickness(mesh, count=4000):
     """(points, thickness) measured straight in from evenly spread points of the surface."""
     triangles, areas = mesh.triangles.view(np.ndarray), mesh.area_faces
-    count = int(np.clip(budget/len(triangles), 200, 4000))
     # One point per equal share of the area, at a place in its triangle that does not repeat.
     share = (np.arange(count) + 0.5)/count*areas.sum()
     face = np.minimum(np.searchsorted(np.cumsum(areas), share), len(areas) - 1)
@@ -422,22 +505,7 @@ def thickness(mesh, budget=60_000_000):
     r1, r2 = np.where(flip, 1 - r1, r1), np.where(flip, 1 - r2, r2)
     a, b, c = triangles[face].transpose(1, 0, 2)
     points = a + r1[:, None]*(b - a) + r2[:, None]*(c - a)
-    ways = -mesh.face_normals[face]
-    v0, e1, e2 = triangles[:, 0], triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0]
     fine = 1e-6*np.linalg.norm(np.ptp(mesh.bounds, axis=0))
-    result = np.full(count, np.inf)
-    chunk = max(1, PAIRS//len(triangles))
-    for start in range(0, count, chunk):
-        o, d = points[start:start + chunk, None], ways[start:start + chunk, None]
-        h = np.cross(d, e2)
-        det = (e1*h).sum(axis=2)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            s = o - v0
-            u = (s*h).sum(axis=2)/det
-            q = np.cross(s, e1)
-            v = (d*q).sum(axis=2)/det
-            t = (e2*q).sum(axis=2)/det
-            hit = (det < 0) & (u >= -1e-9) & (v >= -1e-9) & (u + v <= 1 + 1e-9) & (t > fine)
-        result[start:start + chunk] = np.where(hit, t, np.inf).min(axis=1)
+    result = Rays(triangles).first(points, -mesh.face_normals[face], after=fine, entering=False)
     good = np.isfinite(result)
     return points[good], result[good]

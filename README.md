@@ -204,7 +204,13 @@ Every edit saves a snapshot, so `project history` lists them and `project restor
 
 ## From scripts and coding assistants
 
-Commands exit 0 on success, or 2 with a JSON error on stderr that usually carries a `hint` ("Did you mean 'cylinder'?"), so any language can drive it. A recipe can come in on stdin (`cdcad build -`). Each `cdcad` call imports numpy, scipy and the rest, which takes a few seconds on Windows, so for many models use the Python API, or `cdcad serve`, which keeps one process running and takes one JSON request per line. See [SCRIPTING.md](https://github.com/MilkmanAbi/CDCAD/blob/main/SCRIPTING.md).
+Commands exit 0 on success, or 2 with a JSON error on stderr that usually carries a `hint` ("Did you mean 'cylinder'?"), so any language can drive it. A recipe can come in on stdin (`cdcad build -`). Each `cdcad` call imports numpy, scipy and the rest, which takes half a second or more, so put a sequence of commands into one call:
+
+```sh
+cdcad run -c "modify part.stl -o new.stl --edit 'hole1 diameter=5'" -c "diff part.stl new.stl" -c "inside new.stl"
+```
+
+`cdcad run steps.txt` takes the same lines from a file. The Python API and `cdcad serve`, which keeps one process running and takes one JSON request per line, avoid the start-up time too. See [SCRIPTING.md](https://github.com/MilkmanAbi/CDCAD/blob/main/SCRIPTING.md).
 
 For assistants, `cdcad guide` prints a one-page manual, and the loop that works is: write the recipe, `validate`, `render` and look at the picture, then `build`. [AGENTS.md](https://github.com/MilkmanAbi/CDCAD/blob/main/AGENTS.md) spells it out. `cdcad mcp` runs a Model Context Protocol server, so an MCP client can call CDCAD as tools and see the renders; register it as a stdio server with command `cdcad` and argument `mcp`.
 
