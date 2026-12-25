@@ -186,3 +186,20 @@ def test_a_profile_in_an_edit_survives_projects_and_the_builder(tmp_path, capsys
     compiled = compile_project(tmp_path, {"project": manifest, "segments": {"a": document}})
     compiled = compiled[0] if isinstance(compiled, tuple) else compiled
     assert compiled["solids"][f"a::{part.name}"]["edits"][0]["profile"] == "a::mark"
+
+
+def test_clean_up_that_moves_a_surface_is_not_used():
+    from cdcad.features import _tidy
+
+    class Body:
+        def __init__(self, volume):
+            self.size = volume
+        def volume(self):
+            return self.size
+        def surface_area(self):
+            return 600.0
+        def as_original(self):
+            return self
+        def simplify(self, tolerance):
+            return Body(self.size - (0.4 if tolerance > 1e-9 else 0))
+    assert _tidy(Body(490.0), 2e-5).volume() == 490.0

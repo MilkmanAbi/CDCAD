@@ -42,7 +42,8 @@ def boolean(op, meshes):
     if len(result.faces) and result.edges_unique_length.min() < 1e-6*result.scale:
         # Surfaces that cross exactly at each other's corners (a countersink standing proud of its
         # plate) leave edges of no length, which fuse and tear the mesh when a file rounds them.
-        result = from_manifold(to_manifold(result).as_original().simplify(1e-6*result.scale))
+        from .features import _tidy
+        result = from_manifold(_tidy(to_manifold(result), 1e-6*result.scale))
     return result
 
 
