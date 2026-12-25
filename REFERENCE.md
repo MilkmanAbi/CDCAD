@@ -100,6 +100,18 @@ Names are handed out by position, from low X to high X. They belong to one file:
 | `boss` | `diameter`, `height`, `move` or `to`, `remove` |
 | flat face | `offset` along its normal; negative cuts in |
 
+An edit can also add something: `add` with `hole`, `hex`, `slot`, `pocket`, `boss` or `shape` (a 2D profile, text or an SVG/DXF drawing).
+
+```bash
+cdcad modify part.stl -o new.stl --edit "add hole on=top at=10,20 diameter=5 through counterbore=9,5"
+cdcad modify part.stl -o new.stl --edit "add hole on=front at=center circle=61 count=8 start=22.5 diameter=4.2 depth=15"
+cdcad modify part.stl -o new.stl --edit "add hole at=0,5,60 direction=-1,0,-1 diameter=6 through"
+cdcad modify part.stl -o new.stl --edit "add boss on=back at=20,24 diameter=16 height=6 hole=6 hole_depth=8"
+cdcad modify part.stl -o new.stl --edit 'add shape on=top at=center text="REV B" letter=6 depth=0.5'
+```
+
+`on` is a flat face from `features`. `at` is the middle of the new feature: `[from left, from bottom]` of that side of the part, exactly the numbers `views` prints, or a model point `[x, y, z]`, or `center`. `circle` with `count` and `start`, or `grid` with `step`, make copies; `like=hole3` takes the size and depth of an existing hole or boss. `through` stops after the first wall, so a port in the front of a box leaves the back alone; `through=all` goes on. New features come after all other edits, in the order given. One that would hang over the edge of its face, miss the part, or come out where its depth says it shouldn't is refused; `overhang` allows the first. `cdcad modify --help` lists every form.
+
 Short form on the command line: `hole1 diameter=5`, `hole1,hole2 remove`, `hole:3.2 diameter=4`, `hole1 move=5,0,0`, `@10,5,0 diameter=4`. JSON objects work too, and recipes use those in `edits`. The report's `changes` shows which features changed and by how much. `--within X0 Y0 Z0 X1 Y1 Z1` refuses the edit, writing nothing, when anything outside the box would change.
 
 The order of the edits doesn't matter. A boss that moves takes the holes drilled into it along.
@@ -109,6 +121,22 @@ Limits: features marked `not_editable` (a boss on a curved surface, a hole that 
 `stretch` cuts at a plane, moves the far side and fills the gap with the cross-section, so nothing is scaled. Choose a plane that misses the holes. `diff` compares two files or recipes where they stand and ignores differences thinner than `--tolerance` (0.01 mm). `adopt` writes a recipe that imports the file and has its hole and boss sizes and outer faces as parameters; until one changes, it builds the same shape.
 
 STEP files can be imported when the B-rep kernel is installed. Transforms, booleans, cuts and fillets of them stay exact. `modify` and `stretch` work on meshes, so a STEP file written after them has flat faces.
+
+## Change the inside
+
+```bash
+cdcad modify part.stl -o new.stl --edit "add channel path=-30,0,5;0,0,5;0,20,5 diameter=4 bend=6"
+cdcad hollow part.stl -o shell.stl --wall 2 --open top
+cdcad hollow part.stl -o light.stl --wall 2 --fill gyroid --cell 12 --thickness 1.2
+cdcad inside light.stl --thinner-than 1
+cdcad section light.stl --x 5
+```
+
+A channel is a round passage through model points, with bends of radius `bend` at its centre line (its diameter unless given, 0 for sharp corners). An end on the surface opens there, also on a slope; an end inside the material stays closed. If the channel would break out anywhere else it is refused, unless `overhang` says it may cross an opening. The report names the thinnest wall left around it.
+
+`hollow` works on any closed solid, also an STL. Walls keep their thickness around every hole and pocket, not just the outside. It is computed on a grid of a third of the wall thickness: flat walls come out exact, curved ones within a few percent, and it refuses walls too thin for the size of the part. In a recipe, `"result": "core"` returns the space inside instead, so that you can intersect it with any `implicit` lattice and union that with the shell. Fine lattices make large files: a 120 x 70 x 95 mm part with 12 mm cells has a million triangles.
+
+`inside` lists closed cavities, which trap resin or powder, and measures the wall straight in from evenly spread points of the surface. A thin spot smaller than the spacing of those points can be missed. After `hollow` it can also find thin webs between two parts of the hollow space, and places where the part was already thinner than the wall. `section` cuts at a plane and gives the size, centre and area of each piece of material and each opening, with the diameter of round ones.
 
 ## Trace a picture
 
@@ -139,6 +167,16 @@ cdcad extrude examples/drawing.dxf --select OUTLINE --height 12 -o bracket.stl
 ```
 
 Use `--force` to replace an existing output. Normal command results are compact JSON on stdout. Put `--pretty` before the command for indented JSON. Application errors are JSON on stderr with exit code 2: `{"ok": false, "error", "type", "hint"}`, where `hint` (when present) suggests the fix, such as the operation or property you probably meant. Argument usage errors are standard argparse text.
+
+## Several heights from one drawing
+
+```bash
+cdcad layers drawing.dxf                      # what is in it: layers, sizes, areas
+cdcad layers drawing.dxf -o part.stl --layer OUTLINE=5 --layer RIBS=5..12 --layer HOLES=cut --layer POCKET=cut:2
+cdcad layers logo.svg -o logo.json --layer red=3 --layer "#0000ff=2"
+```
+
+Each `--layer` names a DXF layer, or an SVG id, group, Inkscape layer or colour. `5` is solid from 0 to 5, `5..12` from 5 to 12, `cut` goes through everything, and `cut:2` cuts from above and leaves a floor at height 2. Closed SVG shapes drawn as a line without a fill count too, as laser drawings have them. A DXF is read in the unit its header names, and the report says so. Writing to a `.json` file gives the recipe instead.
 
 ## Recipes
 
@@ -215,7 +253,7 @@ cdcad edit source.stl --faces 2000 -o simplified.stl
 cdcad boolean difference body.stl cutter.stl -o drilled.stl
 cdcad boolean union base.stl raised.stl -o fused.stl
 cdcad split assembly.stl --out-dir components
-cdcad section body.stl --z 5 -o section.svg
+cdcad section body.stl --z 5 -o section.svg   # or --x, --y; measures every outline and opening
 ```
 
 `edit` applies scale → rotate → translate → repair → cut → simplify → convex hull, omitting steps you did not request. Use a recipe when another order is needed. The positive side of the cut plane is retained; normal `[0,0,-1]` retains the material below the plane. Capped cuts use Manifold and require solid inputs, including when the cut crosses a hollow region. `--no-cap` leaves the cut boundary open. Open mesh export needs `--allow-open`.
@@ -243,7 +281,7 @@ Run `cdcad describe` for the list and `cdcad describe OP` for one operation's pr
 | `curve` | `x`, `y` | `t` ([0, tau]), `samples` (256) |
 | `text` | `text` | `size` (10), `path`, `halign` (left), `valign` (baseline), `spacing` (1), `line_spacing` (1.2), `segments` (6) |
 | `path` | `d` | `width`, `step` (0.5), `fill_rule` (evenodd) |
-| `svg` | `path` | `ids`, `step` (0.5), `flip_y` (true), `fill_rule` |
+| `svg` | `path` | `ids`, `colors`, `outlines` (false), `step` (0.5), `flip_y` (true), `fill_rule` |
 | `dxf` | `path` | `layers`, `tolerance` (0.05) |
 | `trace` | `path`, and one of `sheet`, `width`, `height`, `pixel_size` | `corners`, `threshold` (automatic), `invert` (false), `holes` (true), `largest` (false), `min_area`, `blur` (1), `tolerance`, `center` (true) |
 | `union` | `inputs` | — |
@@ -279,6 +317,7 @@ Run `cdcad describe` for the list and `cdcad describe OP` for one operation's pr
 | `import` | `path` | `units` (recipe units; mm for STEP), `part`, `repair` (false) |
 | `modify` | `input`, `edits` | see [Change an existing model](#change-an-existing-model) |
 | `stretch` | `input`, `axis`, `at`, `by` | |
+| `hollow` | `input`, `wall` | `open`, `fill` (`pattern`, `cell`, `thickness`), `resolution`, `result` (shell) |
 | `union` | `inputs` | — |
 | `difference` | `inputs` | — |
 | `intersection` | `inputs` | — |

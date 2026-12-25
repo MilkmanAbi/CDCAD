@@ -413,7 +413,7 @@ class Detected:
         """The features an edit is about: by name, by ``where`` they match, or ``near`` a point."""
         given = [key for key in ("feature", "where", "near") if key in edit]
         if len(given) != 1:
-            raise CADError("An edit needs exactly one of feature (a name), where (a match) or near (a point)")
+            raise CADError("An edit needs exactly one of feature (a name), where (a match), near (a point) or add (something new)")
         if given[0] == "feature":
             names = edit["feature"] if isinstance(edit["feature"], list) else [edit["feature"]]
             return [self.named(name) for name in dict.fromkeys(names)]
@@ -466,9 +466,9 @@ def _tidy(body, tolerance):
 
 
 class _Editor:
-    def __init__(self, mesh):
+    def __init__(self, mesh, unit="mm"):
         from .mesh import to_manifold
-        self.found = detect(mesh)
+        self.found, self.unit = detect(mesh), unit
         self.start = self.body = to_manifold(mesh)
         self.fine = self.found.fine
 
@@ -779,10 +779,13 @@ class _Editor:
         tool = manifold3d.Manifold.batch_boolean(tools, manifold3d.OpType.Add) if len(tools) > 1 else tools[0]
         self.body = self.body - tool if distance < 0 else self.body + tool
 
-    def run(self, edits):
-        notes, holes, faces = [], [], []
+    def run(self, edits, profiles=None):
+        notes, holes, faces, new = [], [], [], []
         used = {}
         for number, edit in enumerate(edits, start=1):
+            if "add" in edit or "like" in edit:
+                new.append(edit)
+                continue
             for item in self.found.select(edit):
                 if item.name in used:
                     raise CADError(f"{item.name} is changed by edit {used[item.name]} and edit {number}",
@@ -819,6 +822,11 @@ class _Editor:
                 self.push(face.normal, face.offset, face.middle if len(face.faces) == 1 else
                           self.found.mesh.triangles_center[face.faces[int(np.argmax(self.found.mesh.area_faces[face.faces]))]],
                           edit["offset"])
+        if new:  # after everything else, on the faces where they are by then
+            from .additions import Adder
+            adder = Adder(self, {face.name: edit["offset"] for face, edit in faces}, profiles)
+            for edit in new:
+                adder.add(edit, notes)
         if self.body.is_empty():
             raise CADError("The edits remove the whole solid")
         if self.body is self.start:
@@ -854,10 +862,11 @@ class _Editor:
             raise CADError(f"{item.name} is removed, so {', '.join(sorted(given - {'remove'}))} has no meaning")
 
 
-def modify(mesh, edits, notes=None):
-    """The mesh with ``edits`` applied (see the ``modify`` operation)."""
+def modify(mesh, edits, notes=None, profiles=None, unit="mm"):
+    """The mesh with ``edits`` applied (see the ``modify`` operation). ``profiles`` holds the 2D
+    shapes that new features refer to by name."""
     from .mesh import from_manifold, separate_corners
-    body, remarks = _Editor(mesh).run(edits)
+    body, remarks = _Editor(mesh, unit).run(edits, profiles)
     if notes is not None:
         notes.extend(remarks)
     return mesh.copy() if body is None else separate_corners(from_manifold(body, "edited solid"))

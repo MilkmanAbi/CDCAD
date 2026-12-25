@@ -28,6 +28,13 @@ RECIPE_INPUT = {
 BOX = {"type": "array", "items": {"type": "number"}, "minItems": 6, "maxItems": 6}
 
 UNIT = {"type": "string", "enum": list(UNITS), "description": "Unit of the numbers you give and get (default mm; files stay in mm)"}
+EDIT = {**FEATURE_EDIT, "properties": {**FEATURE_EDIT["properties"],
+    "text": {"type": "string", "description": "With add shape: this text, instead of a profile; letter is its height"},
+    "letter": {"type": "number", "description": "Height of the capital letters of text"},
+    "file": {"type": "string", "description": "With add shape: an SVG or DXF drawing, instead of a profile"},
+    "width": {"type": "number", "description": "Scale the drawing to this width"},
+    "layers": {"type": "array", "items": {"type": "string"}, "description": "Only these layers of a DXF"},
+    "ids": {"type": "array", "items": {"type": "string"}, "description": "Only these shapes of an SVG"}}}
 PART = {"type": "string", "description": "Only this part of a 3MF or STEP file with several (cdcad_inspect lists them)"}
 
 TOOLS = [
@@ -85,17 +92,40 @@ TOOLS = [
          "map": {"type": "boolean", "description": "Add each side as a map of characters; use it if you cannot see pictures"},
          "image": {"type": "boolean", "description": "Add a dimensioned drawing (default false)"}}}},
     {"name": "cdcad_modify", "title": "Edit an existing model",
-     "description": "Resize, move, deepen or remove named features, push flat faces, and stretch a part without distorting its "
-                    "holes. Writes a new file and reports what changed. Names come from cdcad_features and refer to the input.",
+     "description": "Resize, move, deepen or remove named features, add new holes, pockets, slots, bosses, text and drawings on a "
+                    "face, push flat faces, and stretch a part without distorting its holes. Writes a new file and reports what changed. Names come from cdcad_features and refer to the input.",
      "inputSchema": {"type": "object", "required": ["path", "output"], "properties": {
          "path": {"type": "string", "description": "A mesh file, or a recipe .json"},
          "part": {**PART, "description": "Edit only this part of the file; the others are kept"}, "units": UNIT,
          "output": {"type": "string", "description": "File to write (.stl, .3mf, ...)"},
-         "edits": {"type": "array", "items": FEATURE_EDIT},
+         "edits": {"type": "array", "items": EDIT},
          "stretch": {"type": "object", "required": ["axis", "at", "by"], "properties": {
              "axis": {"type": "string", "enum": ["x", "y", "z"]}, "at": {"type": "number"}, "by": {"type": "number"}}},
          "within": {**BOX, "description": "Fail, writing nothing, if anything outside [x0, y0, z0, x1, y1, z1] changed"},
          "force": {"type": "boolean", "description": "Replace an existing file"}}}},
+    {"name": "cdcad_layers", "title": "Drawing to solid",
+     "description": "Turn an SVG or DXF into a solid with its own height for every layer, shape or colour. Without layers it lists "
+                    "what the drawing contains. Write to a .json file to get a recipe you can change further.",
+     "inputSchema": {"type": "object", "required": ["path"], "properties": {
+         "path": {"type": "string", "description": "An .svg or .dxf file"}, "units": UNIT,
+         "layers": {"type": "object", "additionalProperties": {"type": "string"},
+                    "description": "Name of a layer, id, group or colour: 5 (solid up to 5), 5..12 (from 5 to 12), cut (through), cut:2 (down to 2)"},
+         "output": {"type": "string", "description": "File to write (.stl, .3mf, .json, ...)"},
+         "force": {"type": "boolean", "description": "Replace an existing file"}}}},
+    {"name": "cdcad_hollow", "title": "Hollow a model",
+     "description": "Take out the inside of a model and leave walls of an even thickness, with chosen faces open and optionally a gyroid lattice.",
+     "inputSchema": {"type": "object", "required": ["path", "output", "wall"], "properties": {
+         "path": {"type": "string", "description": "A mesh file, or a recipe .json"}, "part": PART, "units": UNIT,
+         "output": {"type": "string", "description": "File to write (.stl, .3mf, ...)"}, "wall": {"type": "number", "exclusiveMinimum": 0},
+         "open": {"type": "array", "items": {"type": "string"}, "description": "Faces to leave open, from cdcad_features, such as top"},
+         "cell": {"type": "number", "description": "Leave a gyroid lattice with this repeat"},
+         "thickness": {"type": "number", "description": "Wall thickness of the lattice"},
+         "force": {"type": "boolean", "description": "Replace an existing file"}}}},
+    {"name": "cdcad_inside", "title": "Look inside a model",
+     "description": "Closed cavities and the thinnest walls of a solid: what no outside view shows.",
+     "inputSchema": {"type": "object", "required": ["path"], "properties": {
+         "path": {"type": "string", "description": "A mesh file, or a recipe .json"}, "part": PART, "units": UNIT,
+         "thinner_than": {"type": "number", "description": "Also list where walls are thinner than this"}}}},
     {"name": "cdcad_diff", "title": "Compare two models",
      "description": "Volume added and removed, where, and which features changed, with a picture (green added, red removed). "
                     "Use it to check that an edit did what was asked and nothing else.",
@@ -201,6 +231,28 @@ class Server:
                 argv += ["--stretch", *(str(arguments["stretch"][k]) for k in ("axis", "at", "by"))]
             argv += ["--within", *map(str, arguments["within"])] if arguments.get("within") else []
             argv += ["--force"] if arguments.get("force") else []
+            return [{"type": "text", "text": json.dumps(self.run(argv))}]
+        if name == "cdcad_layers":
+            argv = ["layers", str(arguments["path"])]
+            for layer, role in (arguments.get("layers") or {}).items():
+                argv += ["--layer", f"{layer}={role}"]
+            argv += ["-o", str(arguments["output"])] if arguments.get("output") else []
+            argv += ["--units", str(arguments["units"])] if arguments.get("units") else []
+            argv += ["--force"] if arguments.get("force") else []
+            return [{"type": "text", "text": json.dumps(self.run(argv))}]
+        if name == "cdcad_hollow":
+            argv = ["hollow", str(arguments["path"]), "-o", str(arguments["output"]), "--wall", str(arguments["wall"]), *_part(arguments)]
+            for face in arguments.get("open") or []:
+                argv += ["--open", str(face)]
+            if arguments.get("cell") or arguments.get("thickness"):
+                argv += ["--fill", "gyroid"]
+                for key in ("cell", "thickness"):
+                    argv += [f"--{key}", str(arguments[key])] if arguments.get(key) else []
+            argv += ["--force"] if arguments.get("force") else []
+            return [{"type": "text", "text": json.dumps(self.run(argv))}]
+        if name == "cdcad_inside":
+            argv = ["inside", str(arguments["path"]), *_part(arguments)]
+            argv += ["--thinner-than", str(arguments["thinner_than"])] if arguments.get("thinner_than") else []
             return [{"type": "text", "text": json.dumps(self.run(argv))}]
         if name == "cdcad_diff":
             return self.diff(arguments)

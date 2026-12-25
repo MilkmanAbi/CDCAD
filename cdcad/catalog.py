@@ -62,12 +62,37 @@ FEATURE_EDIT = {"type": "object", "additionalProperties": False, "minProperties"
         "description": "Every feature that matches, instead of names; tolerance on diameter defaults to 2%"},
     "near": {**vector(3), "description": "The hole or boss closest to this point, instead of a name"},
     "diameter": {**POS, "description": "New diameter (across flats for hex)"},
-    "depth": {**POS, "description": "New depth of a hole that ends inside the part"},
-    "height": {**POS, "description": "New height of a boss"},
+    "depth": {**POS, "description": "New depth of a hole that ends inside the part, or depth of something new"},
+    "height": {**POS, "description": "New height of a boss, or height of a new boss or shape"},
     "move": {**vector(3), "description": "Shift by [dx, dy, dz], across the feature's axis"},
     "to": {**vector(3), "description": "Move the axis to pass through this point"},
     "remove": {"type": "boolean", "description": "Fill a hole, or take a boss off"},
     "offset": {**NUM, "description": "For a face: push it out (positive) or in (negative), straight along its normal"},
+    "add": {"enum": ["hole", "hex", "slot", "pocket", "boss", "shape", "channel"], "description": "Something new, instead of feature, where or near"},
+    "path": {**array(V3, 2), "description": "Model points a new channel runs through; an end on or outside the surface opens there, an end inside stays closed"},
+    "bend": {**NONNEG, "description": "Radius of a channel's bends, at its centre line (default: its diameter; 0 for sharp corners)"},
+    "like": {**REF, "description": "Add a copy of this hole or boss: same size and depth"},
+    "on": {**REF, "description": "Face the new feature goes on, from cdcad features: top, face3"},
+    "at": {"oneOf": [{"const": "center"}, V2, V3, array(V2), array(V3)],
+           "description": "Middle of the new feature: [from left, from bottom] of that side, as cdcad views gives them, or a model point; a list for several"},
+    "through": {"oneOf": [{"type": "boolean"}, {"enum": ["wall", "all"]}],
+                "description": "true: to the other side of the first wall; all: through everything behind it too"},
+    "size": {**vector(2, POS), "description": "[width, height] of a new slot, pocket or boss"},
+    "radius": {**NONNEG, "description": "Corner radius of a new pocket or boss"},
+    "counterbore": {**vector(2, POS), "description": "[diameter, depth] of a new hole's flat-bottomed widening"},
+    "countersink": {**POS, "description": "Diameter at the surface of a new hole's cone"},
+    "angle": {**POS, "maximum": 179, "description": "Full angle of the countersink, degrees (default 90)"},
+    "direction": {**V3, "description": "For a slanted new hole: the way the drill goes, [x, y, z]; it starts where it first meets the part"},
+    "hole": {**POS, "description": "Diameter of a hole in a new boss"},
+    "hole_depth": {**POS, "description": "Its depth from the top of the boss (default: the boss's height)"},
+    "profile": {**REF, "description": "2D profile to cut (depth, through) or raise (height), centred on at"},
+    "circle": {**POS, "description": "Put count copies on a circle of this diameter around at"},
+    "count": {"type": "integer", "minimum": 1, "maximum": 1000, "description": "Copies on the circle"},
+    "start": {**NUM, "description": "Angle of the first one, degrees counter-clockwise from the right"},
+    "grid": {**vector(2, {"type": "integer", "minimum": 1, "maximum": 100}), "description": "[columns, rows] centred on at"},
+    "step": {**vector(2, POS), "description": "Grid spacing [across, up]"},
+    "rotate": {**NUM, "description": "Turn the new feature (or the grid), degrees counter-clockwise as you look at the face"},
+    "overhang": {"type": "boolean", "description": "Allow it to reach over the edge of the face"},
     "note": NOTE}}
 EDGE = {"type": "object", "additionalProperties": False, "minProperties": 1, "properties": {
     "fillet": POS, "chamfer": POS, "segments": {"type": "integer", "minimum": 1, "maximum": 256}}}
@@ -182,7 +207,9 @@ op("profiles", "path", "Region from SVG path data. Closed subpaths are filled; g
 op("profiles", "svg", "Filled shapes from an SVG file, in true size (96 px per inch). Y is flipped so the drawing "
    "reads the right way up. Open filled paths are closed, as SVG viewers do; strokes and text are not imported.",
    {"path": (STR, "SVG file, relative to the recipe")},
-   {"ids": (array(LITERAL), "Only these shape ids", None), "step": (POS, "Curve sample spacing in SVG px", 0.5),
+   {"ids": (array(LITERAL), "Only these shapes: ids of shapes or groups, or Inkscape layer names", None),
+    "colors": (array(LITERAL), "Only shapes with these fill colours, e.g. #ff0000", None),
+    "outlines": (BOOL, "Also use closed shapes drawn as a line without a fill", False), "step": (POS, "Curve sample spacing in SVG px", 0.5),
     "flip_y": (BOOL, "Flip Y for right-handed CAD coordinates", True),
     "fill_rule": (FILL_RULE, "Override each shape's fill-rule", None)},
    ex({"p": {"op": "svg", "path": "examples/outline.svg", "ids": ["plate"]}}, {"part": {"op": "extrude", "profile": "p", "height": 3}}),
@@ -409,12 +436,14 @@ op("solids", "hull", "Convex hull of one or more solids.", {},
               "c": {"op": "transform", "input": "b", "translate": [20, 0, 0]}, "part": {"op": "hull", "inputs": ["a", "c"]}}),
    notes="Give input or inputs.", group="modify")
 op("solids", "modify", "Edit the holes, bosses and flat faces of any solid by name, above all an imported STL: resize, "
-   "move, deepen or remove them, all in one go. Nothing else changes. `cdcad features FILE` lists the names.",
+   "move, deepen or remove them, and add new holes, pockets, slots, bosses and drawings on its faces, all in one go. "
+   "Nothing else changes. `cdcad features FILE` lists the names.",
    {"input": (REF, "Solid name"),
-    "edits": (array(FEATURE_EDIT), "[{feature | where | near, then diameter, depth, height, move, to, remove or offset}, ...]")}, {},
+    "edits": (array(FEATURE_EDIT), "[{feature | where | near, then diameter, depth, height, move, to, remove or offset}, {add, on, at, ...}, ...]")}, {},
    ex(solids={"old": {"op": "import", "path": "samples/enclosure.stl"},
               "part": {"op": "modify", "input": "old", "edits": [{"where": {"kind": "hole"}, "diameter": 4},
-                                                                 {"feature": "top", "offset": 2}]}}),
+                                                                 {"feature": "top", "offset": 2},
+                                                                 {"add": "hole", "on": "front", "at": [40, 9], "diameter": 5, "through": True}]}}),
    notes="Names refer to the input solid, so one edit never renumbers the next; put everything about one feature in one edit. "
          "A hole that already has the asked size is left alone. A moved or deepened hole keeps its flat bottom but not a "
          "countersink, and a widened one clears the countersink it swallows. Faces are pushed after the holes, straight along their normal.",
@@ -427,6 +456,19 @@ op("solids", "stretch", "Make a solid longer (or shorter) at one plane without s
               "part": {"op": "stretch", "input": "old", "axis": "x", "at": 0, "by": 15}}),
    notes="Pick a plane that misses the holes: whatever it cuts through is drawn out. Shortening needs the same cross-section "
          "at both ends of the piece that goes.", group="edit existing")
+op("solids", "hollow", "Take out the inside of any solid, also an imported STL, and leave walls of an even thickness. Faces named in "
+   "`open` get no wall; `fill` leaves a gyroid lattice inside.",
+   {"input": (REF, "Solid name"), "wall": (POS, "Wall thickness")},
+   {"open": (array(REF), "Flat faces to leave open, by the names cdcad features gives: top, face3", None),
+    "fill": ({"type": "object", "required": ["pattern", "cell", "thickness"], "additionalProperties": False, "properties": {
+        "pattern": {"enum": ["gyroid"]}, "cell": {**POS, "description": "Size of one repeat of the lattice"},
+        "thickness": {**POS, "description": "Thickness of its walls"}}}, "Lattice to leave inside: {pattern, cell, thickness}", None),
+    "resolution": (POS, "Grid step the inside is computed on (default: a third of the thinnest wall)", None),
+    "result": ({"enum": ["shell", "core"]}, "core returns the space inside instead, to fill or shape it yourself", "shell")},
+   ex(solids={"block": {"op": "box", "size": [40, 30, 20]}, "part": {"op": "hollow", "input": "block", "wall": 2, "open": ["top"]}}),
+   notes="The walls keep their thickness to within a few percent on any shape, and flat walls are exact. Holes that reach an open face keep a wall "
+         "around them. A closed cavity traps resin or powder: open a face, or add a hole or channel with modify. For your own lattice, "
+         "intersect result core with an implicit solid and union it with the shell.", group="edit existing")
 op("solids", "fillet", "Round the edges of any solid with a ball of `radius`: convex edges lose material, concave "
    "edges (where two parts meet) gain a smooth fillet, which blends a union into one organic piece.",
    {"input": (REF, "Solid name"), "radius": (POS, "Fillet radius")},

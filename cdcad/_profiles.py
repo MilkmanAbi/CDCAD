@@ -116,42 +116,97 @@ def svg_path_geometry(path, step=0.5, width=None, rule="evenodd", implicit_close
     return loops_fill(loops, rule)
 
 
+def _colour(value):
+    """A fill or stroke as #rrggbb, or None when there is none."""
+    return None if getattr(value, "value", None) is None else f"#{value.red:02x}{value.green:02x}{value.blue:02x}"
+
+
+def svg_shapes(file, outlines=False, left_out=None):
+    """(names, colour, element) of the visible shapes that enclose an area. The names are the shape's
+    own id and the ids and Inkscape layer names of the groups around it. Shapes drawn only as a line
+    count when ``outlines`` is set and they are closed; the open ones are added to ``left_out``."""
+    from svgelements import SVG, Group, Shape, Use, Path as SVGPath
+    label = "{http://www.inkscape.org/namespaces/inkscape}label"
+
+    def walk(element, names):
+        values = element.values
+        # Values are inherited, so an id or label counts only where it is the element's own.
+        own = [v for v in (values.get("attributes", {}).get("id"), values.get("attributes", {}).get(label)) if v]
+        names = names + [v for v in own if v not in names]
+        if isinstance(element, (Group, Use)):
+            for child in element:
+                yield from walk(child, names)
+        elif isinstance(element, Shape):
+            # Hidden and unfilled shapes aren't treated as filled CAD outlines.
+            if values.get("visibility") == "hidden" or values.get("display") == "none":
+                return
+            colour = _colour(element.fill)
+            if colour is None and outlines:
+                path = SVGPath(element)
+                if all(abs(sub.first_point - sub.current_point) < 1e-6 for sub in map(SVGPath, path.as_subpaths())):
+                    colour = _colour(element.stroke)
+                elif left_out is not None and _colour(element.stroke):
+                    left_out.append(names)
+            if colour is not None:
+                yield names, colour, element
+    yield from walk(SVG.parse(str(file), reify=True, ppi=96), [])
+
+
 def read_svg(file, node):
-    from svgelements import SVG, Shape, Path as SVGPath
-    svg = SVG.parse(str(file), reify=True, ppi=96)
+    from svgelements import Color, Path as SVGPath
     selected = set(node.get("ids", []))
-    found, geometries = set(), []
-    for element in svg.elements():
-        if not isinstance(element, Shape):
+    try:
+        colours = {_colour(Color(c)) for c in node.get("colors", [])}
+    except ValueError:
+        colours = {None}
+    if None in colours:
+        raise CADError(f"Unknown colour in {node['colors']}", hint="write #ff0000 or a name such as red")
+    found, seen, ids, geometries, lines = set(), set(), set(), [], []
+    for names, colour, element in svg_shapes(file, node.get("outlines", False)):
+        ids.update(names)
+        seen.add(colour)
+        if (selected and not selected & set(names)) or (colours and colour not in colours):
             continue
-        eid = element.values.get("id")
-        if selected and eid not in selected:
-            continue
-        # Hidden and unfilled shapes aren't treated as filled CAD outlines.
-        if element.values.get("visibility") == "hidden" or element.values.get("display") == "none":
-            continue
-        if getattr(element.fill, "value", None) is None:
-            continue
-        if eid:
-            found.add(eid)
+        found.update(names)
         rule = node.get("fill_rule", element.values.get("fill-rule", "nonzero"))
         if rule not in ("evenodd", "nonzero"):
             raise CADError(f"Unsupported SVG fill rule: {rule}")
         geometry = svg_path_geometry(SVGPath(element), node.get("step", .5), rule=rule, implicit_close=True)
         if geometry is not None:
-            geometries.append(geometry)
-    if selected - found:
-        missing = sorted(selected-found)
-        ids = sorted({e.values.get("id") for e in svg.elements() if isinstance(e, Shape) and e.values.get("id")})
+            (geometries if _colour(element.fill) else lines).append(geometry)
+    # A line inside another line is the edge of a hole, as in a DXF; filled shapes simply add up.
+    if lines:
+        nested = None
+        for line in lines:
+            nested = line if nested is None else nested.symmetric_difference(line)
+        geometries.append(nested)
+    if selected - ids:
+        missing, ids = sorted(selected-ids), sorted(ids)
         raise CADError(f"SVG filled shape IDs not found: {missing}",
                        hint=suggest(missing[0], ids) or (f"filled shape IDs in the file: {ids[:20]}" if ids else
-                                                         "the file has no shapes with an id; ids on groups are not used"))
+                                                         "the file has no filled shapes with an id"))
+    if colours - seen:
+        raise CADError(f"The SVG has no filled shapes in {', '.join(sorted(colours - seen))}", hint=f"colours in the file: {', '.join(sorted(seen)[:20])}")
     if not geometries:
-        raise CADError("The SVG has no filled shapes with area", hint="strokes and text are not imported; convert them to filled paths")
+        raise CADError("The SVG has no filled shapes with area", hint="strokes and text are not imported; convert them to filled paths, "
+                       "or set outlines to use closed shapes that are drawn as a line")
     geom = polygonal(unary_union(geometries))
     if node.get("flip_y", True):
         geom = affinity.scale(geom, yfact=-1, origin=(0, 0))
     return geom
+
+
+DXF_UNITS = {1: "in", 2: "ft", 4: "mm", 5: "cm", 6: "m", 7: "km", 9: "mil", 10: "yd", 13: "um", 14: "dm"}
+
+
+def dxf_info(file):
+    """(the unit the drawing says it is in, or None; the names of the layers that hold anything)."""
+    import ezdxf
+    doc = ezdxf.readfile(str(file))
+    layers = {}
+    for entity in doc.modelspace():
+        layers.setdefault(entity.dxf.layer.casefold(), entity.dxf.layer)
+    return DXF_UNITS.get(doc.header.get("$INSUNITS", 0)), sorted(layers.values())
 
 
 def read_dxf(file, node):

@@ -94,7 +94,7 @@ def shown(value, unit, power=1):
 MEASURES = {**dict.fromkeys((
     "extents", "bounds", "size", "center", "center_mass", "diameter", "across_flats", "depth", "height", "corner_radius",
     "radius", "at", "box", "corner", "starts", "model", "opens_at", "by", "tolerance", "changed_bounds", "bed", "clearance",
-    "z", "thickness"), 1), "area": 2, "volume": 3, "volume_in_thinner_changes": 3}
+    "x", "y", "z", "thickness", "wall", "thinnest", "median", "limit", "floor"), 1), "area": 2, "volume": 3, "volume_in_thinner_changes": 3}
 
 
 def convert(report, unit):

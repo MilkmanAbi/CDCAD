@@ -4,6 +4,13 @@ New:
 
 - `cdcad features`: finds and names the holes, hexes, slots, pockets, round bosses and flat faces of any mesh.
 - `cdcad modify` and the `modify` operation: resize, move, deepen or remove those features and push faces, leaving the rest alone. `--within` refuses edits that reach outside a box.
+- `modify` also adds features: holes (counterbored, countersunk, slanted), slots, pockets, bosses, text and SVG/DXF drawings on any flat face, singly, in rings or in grids, or as a copy of an existing one. Positions are the numbers `cdcad views` prints. "Through" stops after the first wall; anything that would hang over an edge or miss the part is refused.
+- `modify` cuts channels: round passages along points through the inside of a part, with smooth bends, and reports the thinnest wall left beside them.
+- `cdcad hollow` and the `hollow` operation: take the inside out of any solid, STL files included, with an even wall, open faces and an optional gyroid lattice.
+- `cdcad inside`: closed cavities and the thinnest walls. `cdcad section` cuts along X, Y or Z and measures every outline and opening; the SVG is optional now.
+- `cdcad layers`: one solid from an SVG or DXF with its own height or cut for each layer, shape or colour. The `svg` profile takes group ids, Inkscape layers, `colors` and `outlines`.
+- MCP tools `cdcad_layers`, `cdcad_hollow` and `cdcad_inside`.
+- `cdcad extrude` says when a DXF names another unit than the one it was read in.
 - `cdcad modify --stretch` and the `stretch` operation: lengthen or shorten a part at a plane without distorting holes.
 - `cdcad diff`: volume added and removed between two models, where, which features changed, and a coloured picture.
 - `cdcad adopt`: a mesh file becomes a recipe with its hole and boss sizes as parameters.

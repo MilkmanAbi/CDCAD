@@ -11,6 +11,10 @@ def dependencies(kind, node):
         yield "profiles", node["profile"]
     for section in node.get("sections", []):
         yield "profiles", section["profile"]
+    if node.get("op") == "modify":
+        for edit in node.get("edits", []):
+            if "profile" in edit:
+                yield "profiles", edit["profile"]
     if node.get("op") == "align":
         yield "solids", node["target"]
 
