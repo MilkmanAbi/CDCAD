@@ -149,7 +149,10 @@ Every command prints one JSON object. On failure it exits 2 and prints {"ok": fa
 1. `cdcad features part.stl --image names.png` lists holes, slots, pockets, bosses and flat faces
    with names, sizes and positions.
 2. `cdcad modify part.stl -o new.stl --edit "hole:3.2 diameter=4" --edit "top offset=2"` edits
-   them and nothing else. `--stretch x 0 10` lengthens the part at a plane; holes stay round.
+   them and nothing else. New features go in the same way:
+   `--edit "add hole on=top at=10,20 diameter=5 through"`, also slot, pocket, boss, text and drawings,
+   in rings and grids, counterbored or slanted. `at` is [from left, from bottom] as `views` prints it.
+   `cdcad modify --help` lists every form with an example. `--stretch x 0 10` lengthens the part at a plane; holes stay round.
    `--within X0 Y0 Z0 X1 Y1 Z1` refuses the edit when anything outside that box would change.
 3. `cdcad diff part.stl new.stl --image diff.png` shows what was added and removed. Check it.
 In a recipe the same is import, then modify and stretch, then any boolean. `cdcad adopt part.stl

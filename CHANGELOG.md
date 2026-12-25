@@ -4,6 +4,7 @@ New:
 
 - `cdcad features`: finds and names the holes, hexes, slots, pockets, round bosses and flat faces of any mesh.
 - `cdcad modify` and the `modify` operation: resize, move, deepen or remove those features and push faces, leaving the rest alone. `--within` refuses edits that reach outside a box.
+- `modify` also adds features: holes (counterbored, countersunk, slanted), slots, pockets, bosses, text and SVG/DXF drawings on any flat face, singly, in rings or in grids, or as a copy of an existing one. Positions are the numbers `cdcad views` prints. "Through" stops after the first wall; anything that would hang over an edge or miss the part is refused.
 - `cdcad modify --stretch` and the `stretch` operation: lengthen or shorten a part at a plane without distorting holes.
 - `cdcad diff`: volume added and removed between two models, where, which features changed, and a coloured picture.
 - `cdcad adopt`: a mesh file becomes a recipe with its hole and boss sizes as parameters.

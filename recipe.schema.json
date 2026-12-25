@@ -2637,7 +2637,7 @@
           },
           {
             "type": "object",
-            "description": "Edit the holes, bosses and flat faces of any solid by name, above all an imported STL: resize, move, deepen or remove them, all in one go. Nothing else changes. `cdcad features FILE` lists the names.",
+            "description": "Edit the holes, bosses and flat faces of any solid by name, above all an imported STL: resize, move, deepen or remove them, and add new holes, pockets, slots, bosses and drawings on its faces, all in one go. Nothing else changes. `cdcad features FILE` lists the names.",
             "properties": {
               "op": {
                 "const": "modify"
@@ -2720,12 +2720,12 @@
                     "depth": {
                       "type": "number",
                       "exclusiveMinimum": 0,
-                      "description": "New depth of a hole that ends inside the part"
+                      "description": "New depth of a hole that ends inside the part, or depth of something new"
                     },
                     "height": {
                       "type": "number",
                       "exclusiveMinimum": 0,
-                      "description": "New height of a boss"
+                      "description": "New height of a boss, or height of a new boss or shape"
                     },
                     "move": {
                       "type": "array",
@@ -2753,6 +2753,193 @@
                       "type": "number",
                       "description": "For a face: push it out (positive) or in (negative), straight along its normal"
                     },
+                    "add": {
+                      "enum": [
+                        "hole",
+                        "hex",
+                        "slot",
+                        "pocket",
+                        "boss",
+                        "shape"
+                      ],
+                      "description": "Something new, instead of feature, where or near"
+                    },
+                    "like": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Add a copy of this hole or boss: same size and depth"
+                    },
+                    "on": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Face the new feature goes on, from cdcad features: top, face3"
+                    },
+                    "at": {
+                      "oneOf": [
+                        {
+                          "const": "center"
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 3,
+                          "maxItems": 3
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "array",
+                            "items": {
+                              "type": "number"
+                            },
+                            "minItems": 2,
+                            "maxItems": 2
+                          },
+                          "minItems": 1
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "array",
+                            "items": {
+                              "type": "number"
+                            },
+                            "minItems": 3,
+                            "maxItems": 3
+                          },
+                          "minItems": 1
+                        }
+                      ],
+                      "description": "Middle of the new feature: [from left, from bottom] of that side, as cdcad views gives them, or a model point; a list for several"
+                    },
+                    "through": {
+                      "oneOf": [
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "enum": [
+                            "wall",
+                            "all"
+                          ]
+                        }
+                      ],
+                      "description": "true: to the other side of the first wall; all: through everything behind it too"
+                    },
+                    "size": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "minItems": 2,
+                      "maxItems": 2,
+                      "description": "[width, height] of a new slot, pocket or boss"
+                    },
+                    "radius": {
+                      "type": "number",
+                      "minimum": 0,
+                      "description": "Corner radius of a new pocket or boss"
+                    },
+                    "counterbore": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "minItems": 2,
+                      "maxItems": 2,
+                      "description": "[diameter, depth] of a new hole's flat-bottomed widening"
+                    },
+                    "countersink": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "description": "Diameter at the surface of a new hole's cone"
+                    },
+                    "angle": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "maximum": 179,
+                      "description": "Full angle of the countersink, degrees (default 90)"
+                    },
+                    "direction": {
+                      "type": "array",
+                      "items": {
+                        "type": "number"
+                      },
+                      "minItems": 3,
+                      "maxItems": 3,
+                      "description": "For a slanted new hole: the way the drill goes, [x, y, z]; it starts where it first meets the part"
+                    },
+                    "hole": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "description": "Diameter of a hole in a new boss"
+                    },
+                    "hole_depth": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "description": "Its depth from the top of the boss (default: the boss's height)"
+                    },
+                    "profile": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "2D profile to cut (depth, through) or raise (height), centred on at"
+                    },
+                    "circle": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "description": "Put count copies on a circle of this diameter around at"
+                    },
+                    "count": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 1000,
+                      "description": "Copies on the circle"
+                    },
+                    "start": {
+                      "type": "number",
+                      "description": "Angle of the first one, degrees counter-clockwise from the right"
+                    },
+                    "grid": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 100
+                      },
+                      "minItems": 2,
+                      "maxItems": 2,
+                      "description": "[columns, rows] centred on at"
+                    },
+                    "step": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "minItems": 2,
+                      "maxItems": 2,
+                      "description": "Grid spacing [across, up]"
+                    },
+                    "rotate": {
+                      "type": "number",
+                      "description": "Turn the new feature (or the grid), degrees counter-clockwise as you look at the face"
+                    },
+                    "overhang": {
+                      "type": "boolean",
+                      "description": "Allow it to reach over the edge of the face"
+                    },
                     "note": {
                       "type": "string",
                       "x-cdcad-literal": true
@@ -2760,7 +2947,7 @@
                   }
                 },
                 "minItems": 1,
-                "description": "[{feature | where | near, then diameter, depth, height, move, to, remove or offset}, ...]"
+                "description": "[{feature | where | near, then diameter, depth, height, move, to, remove or offset}, {add, on, at, ...}, ...]"
               },
               "note": {
                 "type": "string",

@@ -229,6 +229,8 @@ class Engine:
             normalized["profile"] = self.node_key("profiles", node["profile"])
         if "sections" in node:
             normalized["sections"] = [{**s, "profile": self.node_key("profiles", s["profile"])} for s in node["sections"]]
+        if node["op"] == "modify":
+            normalized["edits"] = [{**e, "profile": self.node_key("profiles", e["profile"])} if "profile" in e else e for e in node["edits"]]
         content = {"kind": kind, "node": normalized, "units": self.unit, "runtime": self.cache_salt,
                    "tessellation": self.tessellation, "kernel": brep.available()}
         if "path" in node:
@@ -421,7 +423,8 @@ class Engine:
             mesh = generate.morph(get(n["input"]), n, op)
         elif op == "modify":
             remarks = []
-            mesh = features.modify(get(n["input"]), n["edits"], remarks)
+            mesh = features.modify(get(n["input"]), n["edits"], remarks,
+                                   {e["profile"]: self.get("profiles", e["profile"]) for e in n["edits"] if "profile" in e})
             self.add_notes(remarks)
         elif op == "stretch":
             mesh = features.stretch(get(n["input"]), n["axis"], n["at"], n["by"])

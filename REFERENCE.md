@@ -100,6 +100,18 @@ Names are handed out by position, from low X to high X. They belong to one file:
 | `boss` | `diameter`, `height`, `move` or `to`, `remove` |
 | flat face | `offset` along its normal; negative cuts in |
 
+An edit can also add something: `add` with `hole`, `hex`, `slot`, `pocket`, `boss` or `shape` (a 2D profile, text or an SVG/DXF drawing).
+
+```bash
+cdcad modify part.stl -o new.stl --edit "add hole on=top at=10,20 diameter=5 through counterbore=9,5"
+cdcad modify part.stl -o new.stl --edit "add hole on=front at=center circle=61 count=8 start=22.5 diameter=4.2 depth=15"
+cdcad modify part.stl -o new.stl --edit "add hole at=0,5,60 direction=-1,0,-1 diameter=6 through"
+cdcad modify part.stl -o new.stl --edit "add boss on=back at=20,24 diameter=16 height=6 hole=6 hole_depth=8"
+cdcad modify part.stl -o new.stl --edit 'add shape on=top at=center text="REV B" letter=6 depth=0.5'
+```
+
+`on` is a flat face from `features`. `at` is the middle of the new feature: `[from left, from bottom]` of that side of the part, exactly the numbers `views` prints, or a model point `[x, y, z]`, or `center`. `circle` with `count` and `start`, or `grid` with `step`, make copies; `like=hole3` takes the size and depth of an existing hole or boss. `through` stops after the first wall, so a port in the front of a box leaves the back alone; `through=all` goes on. New features come after all other edits, in the order given. One that would hang over the edge of its face, miss the part, or come out where its depth says it shouldn't is refused; `overhang` allows the first. `cdcad modify --help` lists every form.
+
 Short form on the command line: `hole1 diameter=5`, `hole1,hole2 remove`, `hole:3.2 diameter=4`, `hole1 move=5,0,0`, `@10,5,0 diameter=4`. JSON objects work too, and recipes use those in `edits`. The report's `changes` shows which features changed and by how much. `--within X0 Y0 Z0 X1 Y1 Z1` refuses the edit, writing nothing, when anything outside the box would change.
 
 The order of the edits doesn't matter. A boss that moves takes the holes drilled into it along.

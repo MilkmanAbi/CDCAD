@@ -30,6 +30,7 @@ Someone hands you an STL and wants the screw holes bigger and the box 10 mm long
 ```sh
 cdcad features samples/enclosure.stl --image names.png       # what's in there: hole1, boss1, top...
 cdcad modify samples/enclosure.stl -o new.stl --edit "hole:4 diameter=5" --edit "top offset=4" --stretch x -20 10
+cdcad modify samples/enclosure.stl -o port.stl --edit "add hole on=front at=40,9 diameter=6 through"
 cdcad diff samples/enclosure.stl new.stl --image diff.png    # green was added, red was removed
 ```
 
