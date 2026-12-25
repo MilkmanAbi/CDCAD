@@ -166,6 +166,18 @@ TOOLS = [
          "path": {"type": "string", "description": "A .gcode file or sliced .3mf"}, "model": {"type": "string", "description": "The model it should match"},
          "bed": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}, "layer": {"type": "integer", "description": "Draw only this layer"},
          "image": {"type": "boolean", "description": "Default true"}}}},
+    {"name": "cdcad_cutout", "title": "Take an object out of its photo",
+     "description": "Removes the background of a photo and returns the check picture: background dimmed, edge in red. Look at it, and call again "
+                    "with box, object or background points when something is wrong. Then trace the result with cdcad_cli.",
+     "inputSchema": {"type": "object", "required": ["path", "output"], "properties": {
+         "path": {"type": "string", "description": "PNG, JPEG or other picture"}, "output": {"type": "string", "description": "The PNG to write"},
+         "model": {"type": "string", "enum": ["auto", "small", "large", "none"]},
+         "box": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "x0 y0 x1 y1 around the object, in pixels"},
+         "object": {"type": "array", "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "description": "[x, y] pixels on the object"},
+         "background": {"type": "array", "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "description": "[x, y] pixels beside it"},
+         "sheet": {"type": "string", "description": "It lies on this sheet: a4, letter, ... Gives the real scale"},
+         "holes": {"type": "boolean", "description": "Look for holes in it (default true)"},
+         "force": {"type": "boolean", "description": "Replace an existing file"}}}},
     {"name": "cdcad_scan", "title": "Clean up and measure a 3D scan",
      "description": "Turns a point cloud or scanned mesh into a closed solid without the table, and measures its flat faces, holes and round "
                     "bosses. Without output it only reports what is in the scan. Look at that first: it lists separate things to pick from.",
@@ -321,6 +333,16 @@ class Server:
             wanted = arguments.get("image") is not False
             argv += ["--layer", str(arguments["layer"])] if arguments.get("layer") and wanted else []
             return self.pictured(argv, wanted)
+        if name == "cdcad_cutout":
+            argv = ["cutout", str(arguments["path"]), "-o", str(arguments["output"])]
+            for key in ("model", "sheet"):
+                argv += [f"--{key}", str(arguments[key])] if arguments.get(key) else []
+            argv += ["--box", *map(str, arguments["box"])] if arguments.get("box") else []
+            for key in ("object", "background"):
+                for place in arguments.get(key) or []:
+                    argv += [f"--{key}", *map(str, place)]
+            argv += ["--no-holes"] if arguments.get("holes") is False else []
+            return self.pictured(argv + (["--force"] if arguments.get("force") else []), flag="--preview")
         if name == "cdcad_scan":
             argv = ["scan", str(arguments["path"])]
             for key in ("output", "points", "from", "up", "floor", "pick", "detail"):
@@ -343,16 +365,16 @@ class Server:
         argv += ["--tolerance", str(arguments["tolerance"])] if arguments.get("tolerance") else []
         return self.pictured(argv, arguments.get("image") is not False)
 
-    def pictured(self, argv, wanted=True):
-        """Run a command that takes --image, and return its picture along with its report."""
+    def pictured(self, argv, wanted=True, flag="--image"):
+        """Run a command that draws a picture with ``flag``, and return its picture along with its report."""
         if not wanted:
             return [{"type": "text", "text": json.dumps(self.run(argv))}]
         with tempfile.TemporaryDirectory() as folder:
             target = os.path.join(folder, "picture.png")
-            summary = self.run([*argv, "--image", target])
+            summary = self.run([*argv, flag, target])
             with open(target, "rb") as f:
                 data = base64.b64encode(f.read()).decode("ascii")
-        summary.pop("image", None)
+        summary.pop(flag[2:], None)
         return [{"type": "image", "data": data, "mimeType": "image/png"}, {"type": "text", "text": json.dumps(summary)}]
 
     def views(self, arguments):

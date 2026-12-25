@@ -6,7 +6,7 @@ import re
 import sys
 
 from ._common import CADError, EXPORT_FORMATS, UNITS, VERSION, dependency_versions, error_report
-from .commands import docs, drawing, existing, mesh, model, printing, project, recipe, scanning, units, view
+from .commands import docs, drawing, existing, mesh, model, photo, printing, project, recipe, scanning, units, view
 from .schema import PROFILE_OPS, SOLID_OPS
 
 
@@ -36,6 +36,7 @@ def parser():
     view.register(commands)
     printing.register(commands)
     scanning.register(commands)
+    photo.register(commands)
     units.register(commands)
     docs.register(commands)
     project_commands = project.add_parser(commands)

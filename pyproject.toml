@@ -37,6 +37,8 @@ dependencies = [
 brep = ["cadquery-ocp>=7.8,<9"]
 # LAS point clouds. The other scan formats need nothing extra.
 scan = ["laspy>=2.5,<3"]
+# Taking objects out of photos. OpenCV also runs the network that finds them.
+photo = ["opencv-python-headless>=4.10"]
 test = ["pytest>=8,<10"]
 
 [project.urls]

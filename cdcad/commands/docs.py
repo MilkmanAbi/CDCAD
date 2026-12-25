@@ -165,6 +165,10 @@ In a recipe the same is import, then modify and stretch, then any boolean. `cdca
 `cdcad layers drawing.dxf -o part.stl --layer OUTLINE=5 --layer RIBS=5..12 --layer HOLES=cut` gives each
 layer, shape id or colour of a DXF or SVG its own height; without --layer it lists them.
 
+For a photo with any other background, take the object out first: `cdcad cutout photo.jpg -o cut.png --preview check.png`, look at
+check.png, correct it with `--box X0 Y0 X1 Y1`, `--object X Y` or `--background X Y`, then trace cut.png. With `--sheet a4` it also
+removes shadows on the paper and reports the `--dpi` to trace with.
+
 ## From a 3D scan
 
 `cdcad scan part.ply --from m` says what a scan holds before you make anything of it: its size, the table it stands on, separate
