@@ -771,6 +771,23 @@
                 "description": "Curve flattening tolerance",
                 "default": 0.05
               },
+              "units": {
+                "enum": [
+                  "um",
+                  "mm",
+                  "cm",
+                  "dm",
+                  "m",
+                  "km",
+                  "mil",
+                  "in",
+                  "ft",
+                  "yd",
+                  "pt",
+                  "pc"
+                ],
+                "description": "Unit of the drawing's numbers (default: the recipe's)"
+              },
               "note": {
                 "type": "string",
                 "x-cdcad-literal": true,

@@ -68,7 +68,7 @@ A length can carry its unit: `2in`, `2.5 mm`, `3/8in`, `1 3/8 in`. That works in
 
 STL, OBJ, PLY, OFF and GLB hold bare numbers, which CDCAD reads as mm. `cdcad units FILE` can't know what they were meant as; `plausible` lists the units that give a desktop-sized part. 3MF and STEP state their unit and are converted when read, so `--from` is only for one that states the wrong unit.
 
-`--from` on a recipe changes what its plain numbers mean. Sizes with their own unit and imported files stay as they are. In a check, `fits` is always in mm. A recipe in `km` suits terrain, not small parts: a millimetre is 0.000001 km, too small to compute with.
+`--from` on a recipe changes what its plain numbers mean. Sizes with their own unit, imported models and DXF drawings stay as they are (`import` and `dxf` have a `units` field for the file's own unit). In a check, `fits` is always in mm. A recipe in `km` suits terrain, not small parts: a millimetre is 0.000001 km, too small to compute with.
 
 ## Files with several parts
 

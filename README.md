@@ -204,7 +204,7 @@ For assistants, `cdcad guide` prints a one-page manual, and the loop that works 
 - Curves are polygons, 96 sides by default. Raise `segments` where it shows.
 - `loft` and `sweep` can self-intersect when the shape changes a lot or a path bends tighter than the profile, and nothing checks for it beyond the closed-solid test.
 - `implicit` meshes on a grid, so features smaller than its `resolution` disappear.
-- STL has no units, so everything is written in millimetres. 3MF records millimetres. You can type and read `in`, `cm`, `mil` and others (`--units in`, or `3/8in` anywhere), and `cdcad units part.stl --from in -o fixed.stl` rescues a file made in the wrong unit.
+- STL has no units, so everything is written in millimetres. 3MF records millimetres. You can type and read `in`, `cm`, `mil` and others (`--units in`, or `3/8in` in an option and `"=3/8in"` in a recipe), and `cdcad units part.stl --from in -o fixed.stl` rescues a file made in the wrong unit.
 - DXF input handles lines, arcs, circles, ellipses, splines and polylines in the XY plane. Open or dangling contours are rejected rather than repaired.
 - The exact kernel is optional (`pip install cdcad[brep]`). It covers primitives, extrusions of plain profiles, booleans, mirror, cut, transforms, and fillets and chamfers. Any other solid is a mesh, and its fillets are morphed facets, not exact faces.
 - The tests run in CI on Linux, macOS (Intel and Apple Silicon) and Windows, with Python 3.11, 3.13 and 3.14, both with and without the optional kernel. [TEST_RESULTS.md](https://github.com/MilkmanAbi/CDCAD/blob/main/TEST_RESULTS.md) has the notes from local runs.

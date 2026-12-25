@@ -132,7 +132,7 @@ def _join_sizes(text):
 def _edit_lengths(value, unit):
     """A JSON edit with its lengths in mm. Names, kinds and axes are text and stay."""
     if isinstance(value, dict):
-        return {k: v if k in ("feature", "kind", "axis") else _edit_lengths(v, unit) for k, v in value.items()}
+        return {k: v if k in ("feature", "kind", "axis", "note") else _edit_lengths(v, unit) for k, v in value.items()}
     if isinstance(value, list):
         return [_edit_lengths(v, unit) for v in value]
     if isinstance(value, str) and not value.startswith("="):

@@ -6,6 +6,7 @@ from jsonschema import Draft202012Validator
 
 from ._common import CADError, UNITS, suggest
 from .catalog import ANCHOR, BOOL, CHECK, NUM, OPS, POS, RECIPE_FIELDS, STR, TRANSFORM, V2, array, vector
+from .units import is_size
 
 # ANCHOR, TRANSFORM and the type helpers are used by the commands and project modules.
 __all__ = ["ANCHOR", "BOOL", "KIND_OPS", "NUM", "PROFILE_OPS", "SOLID_OPS", "STR", "TRANSFORM", "array",
@@ -87,7 +88,8 @@ def _first_error(validator, value, prefix):
     error = next(iter(sorted(validator.iter_errors(value), key=lambda e: [str(p) for p in e.absolute_path])), None)
     if error:
         location = prefix + "/".join(map(str, error.absolute_path))
-        raise CADError(f"Schema at {location or '/'}: {error.message}")
+        hint = f'write it as "={error.instance}"' if is_size(error.instance) else None
+        raise CADError(f"Schema at {location or '/'}: {error.message}", hint=hint)
 
 
 def _check_node(kind, name, node):

@@ -220,7 +220,7 @@ def test_projects_take_sizes(tmp_path, capsys):
                     "placement": {"translate": ["=1yd", 0, 0]}}})
     (root/"project.json").write_text(json.dumps(manifest))
     (root/"segments").mkdir(exist_ok=True)
-    (root/"segments"/"s.json").write_text(json.dumps({"version": 1, "params": {"w": 1}, "solids": {"b": {"op": "box", "size": ["=w", 1, 1]}},
+    (root/"segments"/"s.json").write_text(json.dumps({"version": 1, "units": "feet", "params": {"w": 1}, "solids": {"b": {"op": "box", "size": ["=w", 1, 1]}},
                                                       "exports": []}))
     code, report = run(capsys, "project", "build", root, "--out-dir", tmp_path/"out")
     assert code == 0, report
@@ -245,6 +245,51 @@ def test_mcp_units():
 def test_convert_leaves_counts_and_flags():
     report = {"units": "mm", "faces": 12, "through": True, "extents": [25.4], "volume": {"added": 25.4**3}, "axis": [0.0, 1.0]}
     assert convert(report, "in") == {"units": "in", "faces": 12, "through": True, "extents": [1.0], "volume": {"added": 1.0}, "axis": [0.0, 1.0]}
+
+
+@pytest.mark.parametrize("edit, same", [
+    ("@1.1811,0.5906,0 diameter=5mm", "@30,15,0 diameter=5"), ("@30mm,15mm,0 diameter=5mm", "@30,15,0 diameter=5"),
+    ("hole:0.15748 diameter=5mm", "hole:4 diameter=5"), ("hole:4mm diameter=5mm", "hole:4 diameter=5"),
+    ({"near": [1.1811, 0.5906, 0], "diameter": "5mm", "note": "wider"}, "@30,15,0 diameter=5"),
+    ({"where": {"kind": "hole", "diameter": 0.15748}, "diameter": "5mm"}, "hole:4 diameter=5")])
+def test_selectors_follow_the_unit(edit, same, tmp_path, capsys):
+    a, b = tmp_path/"a.stl", tmp_path/"b.stl"
+    assert run(capsys, "modify", SAMPLE, "-o", a, "--edit", same)[0] == 0
+    code, report = run(capsys, "modify", SAMPLE, "-o", b, "--units", "in", "--edit", edit if isinstance(edit, str) else json.dumps(edit))
+    assert code == 0, report
+    assert not run(capsys, "diff", SAMPLE, b)[1]["identical"] and run(capsys, "diff", a, b)[1]["identical"]
+
+
+def test_set_takes_a_size_everywhere(tmp_path, capsys):
+    path = tmp_path/"r.json"
+    path.write_text(json.dumps(recipe("in", w=1)))
+    assert run(capsys, "build", path, "--out-dir", tmp_path, "--set", "w=5cm")[1]["exports"][0]["extents"][0] == pytest.approx(50)
+    assert run(capsys, "features", path, "--set", "w=5cm")[1]["extents"][0] == pytest.approx(50)
+    assert run(capsys, "views", path, "--set", "w=3/8in", "--units", "in")[1]["size"][0] == .375
+
+
+def test_a_bare_size_in_a_field_says_how_to_write_it():
+    raw = recipe("mm", w=1)
+    raw["solids"]["part"]["size"][0] = "3/8in"
+    with pytest.raises(CADError) as caught:
+        resolve_recipe(raw)
+    assert '"=3/8in"' in caught.value.hint
+
+
+def test_drawings_have_a_unit(tmp_path, capsys):
+    import shutil
+    shutil.copy(Path(SAMPLE).parents[1]/"examples"/"drawing.dxf", tmp_path/"d.dxf")
+    raw = {"version": 1, "profiles": {"p": {"op": "dxf", "path": "d.dxf"}}, "solids": {"s": {"op": "extrude", "profile": "p", "height": 1}},
+           "exports": [{"solid": "s", "path": "p.stl"}]}
+    (tmp_path/"r.json").write_text(json.dumps(raw))
+    code, report = run(capsys, "units", tmp_path/"r.json", "--from", "in", "-o", tmp_path/"n.json")
+    assert code == 0 and "p" in report["notes"][0]
+    size = lambda name: run(capsys, "build", tmp_path/name, "--out-dir", tmp_path, "--force")[1]["exports"][0]["extents"]
+    before, after = size("r.json"), size("n.json")
+    assert after[:2] == pytest.approx(before[:2]) and after[2] == pytest.approx(25.4)
+    raw["profiles"]["p"]["units"] = "inch"
+    (tmp_path/"r.json").write_text(json.dumps(raw))
+    assert size("r.json") == pytest.approx([before[0]*25.4, before[1]*25.4, 1], rel=1e-3)
 
 
 def test_builder_and_gui_take_sizes():

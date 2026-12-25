@@ -64,12 +64,13 @@ def _recipe(path, output, source, to):
                        hint="its exports are mm anyway; --from UNIT corrects what its numbers mean, and \"=2in\" works in any recipe")
     changed = {**recipe, "units": source}
     pinned = []
-    for name, node in recipe["solids"].items():
-        # An imported file does not change size because the recipe around it was mislabelled.
-        if isinstance(node, dict) and node.get("op") == "import" and "units" not in node \
-                and Path(str(node.get("path"))).suffix.lower() not in (".step", ".stp"):
-            changed["solids"] = {**changed["solids"], name: {**node, "units": old}}
-            pinned.append(name)
+    for kind, op in (("solids", "import"), ("profiles", "dxf")):
+        for name, node in recipe.get(kind, {}).items():
+            # A file does not change size because the recipe that reads it was mislabelled.
+            if isinstance(node, dict) and node.get("op") == op and "units" not in node \
+                    and Path(str(node.get("path"))).suffix.lower() not in (".step", ".stp"):
+                changed[kind] = {**changed[kind], name: {**node, "units": old}}
+                pinned.append(name)
     resolve_recipe(changed)
     atomic_bytes(output, json_bytes(changed))
     result = {"ok": True, "path": str(output), "from": old, "recipe_units": source, "scale": UNITS[source]/UNITS[old]}

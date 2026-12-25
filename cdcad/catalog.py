@@ -190,7 +190,8 @@ op("profiles", "svg", "Filled shapes from an SVG file, in true size (96 px per i
 op("profiles", "dxf", "Closed contours from a DXF file (lines, arcs, circles, ellipses, splines, polylines at Z=0). "
    "Nested contours become holes. Layer names match regardless of case.",
    {"path": (STR, "DXF file, relative to the recipe")},
-   {"layers": (array(LITERAL), "Only these layers", None), "tolerance": (POS, "Curve flattening tolerance", 0.05)},
+   {"layers": (array(LITERAL), "Only these layers", None), "tolerance": (POS, "Curve flattening tolerance", 0.05),
+    "units": ({"enum": list(UNITS)}, "Unit of the drawing's numbers (default: the recipe's)", None)},
    ex({"p": {"op": "dxf", "path": "examples/drawing.dxf", "layers": ["OUTLINE"]}}, {"part": {"op": "extrude", "profile": "p", "height": 3}}),
    group="drawings")
 op("profiles", "trace", "Outline of what stands out in a picture: a logo, a scan, or a photo of a flat object lying on "

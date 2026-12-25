@@ -9,6 +9,7 @@ from ._common import CADError, UNITS, document_path, suggest
 from .graph import validate_graph
 from .recipe import expression, resolve_parameters, resolve_recipe
 from .schema import ANCHOR, BOOL, NUM, STR, array, validate_resolved, vector
+from .units import canonical
 
 
 NAME = {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"}
@@ -166,7 +167,7 @@ def compile_project(root, state, overrides=None):
         raw = copy.deepcopy(documents[name])
         if not isinstance(raw, dict):
             raise CADError(f"Segment {name} must contain a recipe object")
-        if raw.get("units", m["units"]) != m["units"]:
+        if canonical(raw.get("units", m["units"])) != m["units"]:
             raise CADError(f"Segment {name} units differ from project units")
         raw["units"] = m["units"]
         # Segment defaults < project settings < per-segment settings < CLI overrides.

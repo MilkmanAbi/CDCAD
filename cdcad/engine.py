@@ -304,7 +304,11 @@ class Engine:
             factor = 25.4/96/UNITS[self.unit]
             geom = affinity.scale(geom, xfact=factor, yfact=factor, origin=(0, 0))
         elif op == "dxf":
-            geom = read_dxf(self.source(n["path"]), n)
+            # The drawing's numbers are in its own unit; the tolerance, like all others, in the recipe's.
+            factor = UNITS[n.get("units", self.unit)]/UNITS[self.unit]
+            geom = read_dxf(self.source(n["path"]), {**n, "tolerance": n.get("tolerance", .05)/factor})
+            if factor != 1:
+                geom = affinity.scale(geom, xfact=factor, yfact=factor, origin=(0, 0))
         elif op in ("union", "difference", "intersection"):
             shapes = [get(ref) for ref in n["inputs"]]
             geom = unary_union(shapes) if op == "union" else shapes[0]

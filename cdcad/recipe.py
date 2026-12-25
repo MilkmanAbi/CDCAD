@@ -134,9 +134,10 @@ def _short_units(raw):
             return node  # validation reports it
     if "units" in raw:
         raw = short(raw)
-    if isinstance(raw.get("solids"), dict):
-        raw = {**raw, "solids": {name: short(node) if isinstance(node, dict) and "units" in node else node
-                                 for name, node in raw["solids"].items()}}
+    for kind in ("profiles", "solids"):
+        if isinstance(raw.get(kind), dict):
+            raw = {**raw, kind: {name: short(node) if isinstance(node, dict) and "units" in node else node
+                                 for name, node in raw[kind].items()}}
     return raw
 
 
