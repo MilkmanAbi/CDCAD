@@ -10,7 +10,7 @@ from ..project_build import project_build
 from ..project_model import compile_project, project_schema, safe_name, segment_file
 from ..project_store import (
     METADATA_DIR, apply_patch, history_report, history_snapshot, init_project, load_state, mutate,
-    pointer_parent, project_lock, recover as recover_project, revision, segment_recipe,
+    pointer_parent, recover as recover_project, revision, segment_recipe, snapshot,
 )
 from ..schema import ANCHOR
 
@@ -129,8 +129,7 @@ def execute(args):
     if command == "recover":
         return recover_project(root, args.action)
     if command == "history":
-        with project_lock(root):
-            return history_report(root, load_state(root), args.limit)
+        return history_report(root, snapshot(root)[0], args.limit)
     if command in ("build", "plan"):
         return project_build(
             root, segments=args.segment or (), assemblies=args.assembly or (), layers=args.layer or (),
@@ -138,22 +137,21 @@ def execute(args):
             rebuild=args.rebuild, plan=command == "plan",
         )
     if command in ("info", "check", "compile"):
-        with project_lock(root):
-            state = load_state(root)
-            recipe, selection, params = compile_project(root, state, parse_sets(getattr(args, "set", None)))
-            if command == "compile":
-                if not recipe["exports"]:
-                    raise CADError("Project has no enabled outputs")
-                output = Path(args.output).resolve()
-                if output == root/"project.json" or any(output.is_relative_to((root/p).resolve()) for p in ("segments", METADATA_DIR, "assets")):
-                    raise CADError("Compiled recipe cannot overwrite project source or metadata")
-                if output.exists() and not args.force:
-                    raise CADError(f"Output exists: {output}; use --force to replace")
-                atomic_bytes(output, json_bytes(recipe))
-                return {"ok": True, "path": str(output), "note": "External asset paths are absolute"}
-            return {"ok": True, "revision": revision(state), "project": state["project"],
-                    "parameters": params, "enabled_outputs": selection,
-                    "note": "Schema and dependencies valid; geometry not evaluated"}
+        state = snapshot(root)[0]
+        recipe, selection, params = compile_project(root, state, parse_sets(getattr(args, "set", None)))
+        if command == "compile":
+            if not recipe["exports"]:
+                raise CADError("Project has no enabled outputs")
+            output = Path(args.output).resolve()
+            if output == root/"project.json" or any(output.is_relative_to((root/p).resolve()) for p in ("segments", METADATA_DIR, "assets")):
+                raise CADError("Compiled recipe cannot overwrite project source or metadata")
+            if output.exists() and not args.force:
+                raise CADError(f"Output exists: {output}; use --force to replace")
+            atomic_bytes(output, json_bytes(recipe))
+            return {"ok": True, "path": str(output), "note": "External asset paths are absolute"}
+        return {"ok": True, "revision": revision(state), "project": state["project"],
+                "parameters": params, "enabled_outputs": selection,
+                "note": "Schema and dependencies valid; geometry not evaluated"}
 
     restored = {}
 

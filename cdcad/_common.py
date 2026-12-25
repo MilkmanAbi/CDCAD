@@ -6,6 +6,7 @@ import os
 from pathlib import Path, PureWindowsPath
 import secrets
 import sys
+import time
 
 VERSION = "0.6.0"
 # Millimetres in each unit. Names, aliases and sizes such as "3/8in" are handled in units.py.
@@ -109,8 +110,30 @@ def read_json(path):
     return parse_json(text, str(path))
 
 
+def replace_file(tmp, path):
+    """os.replace, trying again for a moment on Windows, where a file cannot be replaced while
+    another program has it open."""
+    end = time.monotonic() + 2
+    while True:
+        try:
+            return os.replace(tmp, path)
+        except PermissionError:
+            if sys.platform != "win32" or Path(path).is_dir() or time.monotonic() > end or (Path(path).exists() and not os.access(path, os.W_OK)):
+                raise
+            time.sleep(0.01)
+
+
 def atomic_bytes(path, data):
     """Replace path with data in one step; readers see the old or the new file, never a part."""
+    tmp = staged_bytes(path, data)
+    try:
+        replace_file(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def staged_bytes(path, data):
+    """Write data to a temporary file beside path, ready for replace_file; returns the file."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     # Create the temporary file with the mode a normal write would get (0o666 minus
@@ -124,9 +147,10 @@ def atomic_bytes(path, data):
             f.write(data)
             f.flush()
             os.fsync(f.fileno())  # the recovery journal is only useful if it reached the disk
-        os.replace(tmp, path)
-    finally:
+    except BaseException:
         tmp.unlink(missing_ok=True)
+        raise
+    return tmp
 
 
 def json_bytes(value):

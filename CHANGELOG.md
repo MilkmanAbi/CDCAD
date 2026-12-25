@@ -2,6 +2,7 @@
 
 New:
 
+- Projects can be used by several commands at once: edits wait their turn instead of failing, readers never see half an edit, builds no longer hold the lock, and a crashed command leaves no lock behind.
 - `cdcad run`: many commands in one process, one per line, with one line of JSON each. Loaded files and their features are reused, also by `serve` and `mcp`. MCP tool `cdcad_run`.
 - `cdcad slice`: G-code from any model with an installed OrcaSlicer, Bambu Studio or PrusaSlicer, with the settings of a saved project, named presets or a plain printer. The result is read back and refused if it leaves the bed, never heats up or does not match the model.
 - `cdcad gcode`: checks and draws any G-code file: layers, filament, time, temperatures, problems. MCP tools `cdcad_slice` and `cdcad_gcode`.
