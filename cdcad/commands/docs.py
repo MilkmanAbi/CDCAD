@@ -165,6 +165,16 @@ In a recipe the same is import, then modify and stretch, then any boolean. `cdca
 `cdcad layers drawing.dxf -o part.stl --layer OUTLINE=5 --layer RIBS=5..12 --layer HOLES=cut` gives each
 layer, shape id or colour of a DXF or SVG its own height; without --layer it lists them.
 
+## To the printer
+`cdcad slice part.stl -o part.gcode --settings project.3mf --image p.png` slices with the OrcaSlicer, Bambu Studio
+or PrusaSlicer on this computer, using the printer and presets of a project saved there. Without one, `--bed 220 220 250
+--material PETG` describes a plain printer. The G-code is read back and refused if it leaves the bed or doesn't match the
+model. `cdcad gcode part.gcode --model part.stl` checks any G-code. Nothing is ever sent to a printer.
+
+## Many commands at once
+`cdcad run -c "modify a.stl -o b.stl --edit 'hole1 diameter=5'" -c "diff a.stl b.stl"` starts up once, so it is much
+faster than separate calls; `cdcad run steps.txt` reads one command per line.
+
 ## Skeleton
 {
   "version": 1,

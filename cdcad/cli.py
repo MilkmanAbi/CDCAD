@@ -6,7 +6,7 @@ import re
 import sys
 
 from ._common import CADError, EXPORT_FORMATS, UNITS, VERSION, dependency_versions, error_report
-from .commands import docs, drawing, existing, mesh, model, project, recipe, units, view
+from .commands import docs, drawing, existing, mesh, model, printing, project, recipe, units, view
 from .schema import PROFILE_OPS, SOLID_OPS
 
 
@@ -34,6 +34,7 @@ def parser():
     drawing.register(commands)
     existing.register(commands)
     view.register(commands)
+    printing.register(commands)
     units.register(commands)
     docs.register(commands)
     project_commands = project.add_parser(commands)
@@ -102,7 +103,7 @@ def main(argv=None):
             sys.stdout.write(result)
         else:
             print(json.dumps(result, indent=indent, separators=separators, allow_nan=False))
-        return 0
+        return 0 if isinstance(result, str) or result.get("ok", True) else 2  # a check that did not pass
     except KeyboardInterrupt:
         print(json.dumps({"ok": False, "error": "Interrupted", "type": "KeyboardInterrupt"}), file=sys.stderr)
         return 130

@@ -13,6 +13,7 @@ import tempfile
 
 from ._common import UNITS, VERSION, CADError, error_report
 from .catalog import FEATURE_EDIT
+from .slicing import MATERIALS
 
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
@@ -142,6 +143,29 @@ TOOLS = [
          "from": {"type": "string", "enum": list(UNITS), "description": "What the file's numbers were really meant in"},
          "output": {"type": "string", "description": "File to write"},
          "force": {"type": "boolean", "description": "Replace an existing file"}}}},
+    {"name": "cdcad_slice", "title": "Slice a model into G-code",
+     "description": "G-code from a model with an installed OrcaSlicer, Bambu Studio or PrusaSlicer. Settings come from one of: settings "
+                    "(a project saved in that slicer), bed (a plain printer) or printer, process and filament (preset names). The result is "
+                    "read back and checked against the bed and the model; with a picture of the layers. Never prints anything.",
+     "inputSchema": {"type": "object", "required": ["path", "output"], "properties": {
+         "path": {"type": "string", "description": "A mesh file, or a recipe .json"}, "output": {"type": "string", "description": "The .gcode to write"},
+         "settings": {"type": "string", "description": "Project .3mf of OrcaSlicer or Bambu Studio, or config .ini for PrusaSlicer"},
+         "bed": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "Printer size in mm"},
+         "nozzle": {"type": "number"}, "material": {"type": "string", "enum": list(MATERIALS)},
+         "printer": {"type": "string"}, "process": {"type": "string"}, "filament": {"type": "string"},
+         "slicer": {"type": "string", "description": "orca, bambu, prusa or a path"},
+         "layer": {"type": "number", "description": "Layer height in mm"}, "infill": {"type": "number", "description": "Percent"},
+         "walls": {"type": "integer"}, "supports": {"type": "boolean"}, "brim": {"type": "number"},
+         "temperature": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "Nozzle and bed"},
+         "set": {"type": "object", "description": "Other settings by the slicer's own names", "additionalProperties": {"type": ["string", "number"]}},
+         "part": PART, "force": {"type": "boolean", "description": "Replace an existing file"}, "image": {"type": "boolean", "description": "Default true"}}}},
+    {"name": "cdcad_gcode", "title": "Check G-code",
+     "description": "What a G-code file would really print: size, layers, filament, time, temperatures, and problems such as moves off the bed "
+                    "or a mismatch with a model; with a picture of the layers.",
+     "inputSchema": {"type": "object", "required": ["path"], "properties": {
+         "path": {"type": "string", "description": "A .gcode file or sliced .3mf"}, "model": {"type": "string", "description": "The model it should match"},
+         "bed": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}, "layer": {"type": "integer", "description": "Draw only this layer"},
+         "image": {"type": "boolean", "description": "Default true"}}}},
     {"name": "cdcad_run", "title": "Run several commands",
      "description": "Run cdcad command lines one after another and get every result in one answer. Stops at the first failure. "
                     "Use it for a sequence you already know, such as modify, diff and inspect.",
@@ -264,6 +288,24 @@ class Server:
             return [{"type": "text", "text": json.dumps(self.run(argv))}]
         if name == "cdcad_diff":
             return self.diff(arguments)
+        if name == "cdcad_slice":
+            argv = ["slice", str(arguments["path"]), "-o", str(arguments["output"])]
+            for key in ("settings", "nozzle", "material", "printer", "process", "filament", "slicer", "layer", "infill", "walls", "brim", "part"):
+                argv += [f"--{key}", str(arguments[key])] if arguments.get(key) is not None else []
+            for key in ("bed", "temperature"):
+                argv += [f"--{key}", *map(str, arguments[key])] if arguments.get(key) else []
+            if arguments.get("supports") is not None:
+                argv += ["--supports" if arguments["supports"] else "--no-supports"]
+            for key, value in (arguments.get("set") or {}).items():
+                argv += ["--set", f"{key}={value}"]
+            return self.pictured(argv + (["--force"] if arguments.get("force") else []), arguments.get("image") is not False)
+        if name == "cdcad_gcode":
+            argv = ["gcode", str(arguments["path"])]
+            argv += ["--model", str(arguments["model"])] if arguments.get("model") else []
+            argv += ["--bed", *map(str, arguments["bed"])] if arguments.get("bed") else []
+            wanted = arguments.get("image") is not False
+            argv += ["--layer", str(arguments["layer"])] if arguments.get("layer") and wanted else []
+            return self.pictured(argv, wanted)
         if name == "cdcad_run":
             return [{"type": "text", "text": json.dumps(report)}
                     for report in self.run_lines(arguments["commands"], bool(arguments.get("keep_going")))]
@@ -276,10 +318,14 @@ class Server:
         argv = ["diff", str(arguments["before"]), str(arguments["after"]), *_part(arguments)]
         argv += ["--within", *map(str, arguments["within"])] if arguments.get("within") else []
         argv += ["--tolerance", str(arguments["tolerance"])] if arguments.get("tolerance") else []
-        if arguments.get("image") is False:
+        return self.pictured(argv, arguments.get("image") is not False)
+
+    def pictured(self, argv, wanted=True):
+        """Run a command that takes --image, and return its picture along with its report."""
+        if not wanted:
             return [{"type": "text", "text": json.dumps(self.run(argv))}]
         with tempfile.TemporaryDirectory() as folder:
-            target = os.path.join(folder, "diff.png")
+            target = os.path.join(folder, "picture.png")
             summary = self.run([*argv, "--image", target])
             with open(target, "rb") as f:
                 data = base64.b64encode(f.read()).decode("ascii")

@@ -138,6 +138,22 @@ A channel is a round passage through model points, with bends of radius `bend` a
 
 `inside` lists closed cavities, which trap resin or powder, and measures the wall straight in from evenly spread points of the surface. A thin spot smaller than the spacing of those points can be missed. After `hollow` it can also find thin webs between two parts of the hollow space, and places where the part was already thinner than the wall. `section` cuts at a plane and gives the size, centre and area of each piece of material and each opening, with the diameter of round ones.
 
+## Slice into G-code
+
+`cdcad slice part.stl -o part.gcode` drives a slicer that is installed on the computer: OrcaSlicer, Bambu Studio or PrusaSlicer. `--list` shows what it finds; `--slicer` takes a name or the path of the program. Meshes, STEP files and recipes all go in directly.
+
+The settings come from exactly one place:
+
+- `--settings project.3mf`: a project or sliced file saved in OrcaSlicer or Bambu Studio. Its printer, process and filament are used and its models are ignored, so one saved project serves every later part. PrusaSlicer takes an exported `config.ini` or one of its own G-code files.
+- `--bed 220 220 250`: a plain Marlin printer with one nozzle. `--nozzle 0.6` and `--material PLA|PETG|ABS|ASA|TPU` refine it. The temperatures are common values, not those of your roll.
+- `--printer P --process Q --filament F`: presets by name, for OrcaSlicer and Bambu Studio. OrcaSlicer 2.5 keeps its built-in presets in packed files, so presets that build on them need the project route.
+
+`--layer`, `--infill`, `--walls`, `--supports` / `--no-supports`, `--brim` and `--temperature NOZZLE BED` change those settings, and `--set NAME=VALUE` reaches everything else by the slicer's own names. `--param` overrides a recipe parameter. The part is centred on the bed and keeps its orientation. Bed sizes and layer heights are in mm.
+
+The slicer's exit code isn't trusted. The G-code is read back and refused, with nothing written, if it prints off the bed or above the printer, never sets a sensible nozzle temperature, contains commands that write to the SD card or the saved settings, has another size than the model, or lays down more plastic than the solid would hold. The report has layers, filament, time, temperatures and the share of each kind of line; `--image` draws the first, a middle and the last layer and a front view.
+
+`cdcad gcode part.gcode` does the same for any G-code file or sliced 3MF, `--model part.stl` compares it with a model, `--bed X Y Z` gives the bed when the file doesn't say, and `--image p.png --layer 12` draws one layer. It exits with 2 when it lists `problems`. It can't tell whether a print will stick or succeed, and CDCAD never sends anything to a printer.
+
 ## Trace a picture
 
 ```powershell
