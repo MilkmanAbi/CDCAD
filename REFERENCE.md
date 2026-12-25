@@ -138,6 +138,20 @@ A channel is a round passage through model points, with bends of radius `bend` a
 
 `inside` lists closed cavities, which trap resin or powder, and measures the wall straight in from evenly spread points of the surface. A thin spot smaller than the spacing of those points can be missed. After `hollow` it can also find thin webs between two parts of the hollow space, and places where the part was already thinner than the wall. `section` cuts at a plane and gives the size, centre and area of each piece of material and each opening, with the diameter of round ones.
 
+## Start from a 3D scan
+
+`cdcad scan part.ply` reads point clouds (PLY, XYZ, PTS, CSV, PCD; LAS with `pip install "cdcad[scan]"`) and scanned meshes (OBJ, PLY, STL, GLB, 3MF) as phone apps and scanners export them. On its own it reports what is there; `-o part.stl` writes a closed solid and `--points clean.ply` the cleaned points with their normals.
+
+- Unit: scans rarely name theirs, and phones mostly use metres. Give it with `--from m`. Numbers that can't be millimetres are refused instead of guessed.
+- Table: a flat surface with everything else on one side of it is taken as the floor and removed. The part then stands on z = 0, closed flat underneath. On a crowded table say `--floor yes`; `--floor no` leaves everything in. Without a floor, `--up y` gives the scan's upward direction.
+- Several things: `things` lists them with their size and place. `--pick 2` takes the second largest, `--crop X0 Y0 Z0 X1 Y1 Z1` a box of the scan's own coordinates.
+- Place: the part is centred and turned square to the axes. `placed` is the 4 × 4 matrix that did it. `--keep-position` leaves the part where it was scanned.
+- Detail: the grid follows the spacing of the points. `--detail 0.5` sets it.
+
+`shapes` lists the planes, cylinders and balls the points lie on, largest first, with size, axis, centre and how far off the points are (`off_by`), and `distances` the gaps between parallel faces. An average over thousands of points is much finer than one point: with 0.05 mm of noise, bores of a test part came out within 0.02 mm. Rounded edges with a small arc are far less certain; `arc_degrees` says how much of the circle was seen. Systematic errors of the scanner, such as a wrong scale, stay in.
+
+Under `solid`, `points_to_surface` says how well the solid follows the points, `not_scanned_percent` how much of its surface no point supports, and `not_scanned` where. Those areas are smooth guesses. Edges come out slightly rounded, about as wide as the grid. Something thin that was seen from one side only has no inside, and is refused.
+
 ## Slice into G-code
 
 `cdcad slice part.stl -o part.gcode` drives a slicer that is installed on the computer: OrcaSlicer, Bambu Studio or PrusaSlicer. `--list` shows what it finds; `--slicer` takes a name or the path of the program. Meshes, STEP files and recipes all go in directly.
