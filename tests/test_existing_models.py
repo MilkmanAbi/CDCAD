@@ -115,6 +115,84 @@ def test_move_by_offset_and_to_a_point(plate):
         assert any(np.allclose(f.middle, [-25, -13, 2.5], atol=1e-3) for f in detect(result).features)
 
 
+def both_orders(mesh, *edits, volume):
+    """The order of the edits must not matter."""
+    first = edited(mesh, *edits, volume=volume)
+    second = edited(mesh, *edits[::-1], volume=volume)
+    assert Comparison(first, second).report()["identical"]
+    return sorted((f.kind, round(f.diameter, 3), *np.round(f.middle, 3).tolist(), round(f.depth, 3))
+                  for f in detect(first).features if f.diameter)
+
+
+def test_holes_shifted_onto_each_other():
+    solids = {**BOX, "c": {"op": "cylinder", "radius": 2, "height": 30}}
+    for i, x in enumerate((-10, 0)):
+        solids[f"t{i}"] = {"op": "transform", "input": "c", "translate": [x, 0, 0]}
+    mesh = make({**solids, "part": {"op": "difference", "inputs": ["b", "t0", "t1"]}})
+    found = both_orders(mesh, {"feature": "hole1", "move": [10, 0, 0]}, {"feature": "hole2", "move": [10, 0, 0]}, volume=mesh.volume)
+    assert [f[2] for f in found] == [0, 10]
+
+
+def test_a_boss_and_its_hole_edited_together(standoff):
+    ring = disc(4) - disc(1)
+    assert both_orders(standoff, {"feature": "boss1", "move": [10, 0, 0]}, {"feature": "hole1", "diameter": 2},
+                       volume=24000 + 11*ring) == [("boss", 8, 2, 0, 15.5, 11), ("hole", 2, 2, 0, 15.5, 11)]
+    assert both_orders(standoff, {"feature": "boss1", "height": 15}, {"feature": "hole1", "diameter": 2},
+                       volume=24000 + 15*ring) == [("boss", 8, -8, 0, 17.5, 15), ("hole", 2, -8, 0, 17.5, 15)]
+    with pytest.raises(CADError, match="takes hole1 along"):
+        modify(standoff, [{"feature": ["boss1", "hole1"], "move": [10, 0, 0]}])
+
+
+def test_bosses_shifted_onto_each_other():
+    solids = {**BOX, "c": {"op": "cylinder", "radius": 3, "height": 8}}
+    for i, x in enumerate((-10, 0)):
+        solids[f"t{i}"] = {"op": "transform", "input": "c", "translate": [x, 0, 12]}
+    mesh = make({**solids, "part": {"op": "union", "inputs": ["b", "t0", "t1"]}})
+    found = both_orders(mesh, {"feature": "boss1", "move": [10, 0, 0]}, {"feature": "boss2", "move": [10, 0, 0]}, volume=mesh.volume)
+    assert [f[2] for f in found] == [0, 10]
+
+
+def test_removing_a_hole_leaves_the_one_that_crosses_it():
+    def crossed(radius):
+        return make({**BOX, "c": {"op": "cylinder", "radius": 2, "height": 50}, "s": {"op": "cylinder", "radius": radius, "height": 50},
+                     "x": {"op": "transform", "input": "s", "rotate": [0, 90, 0]}, "part": {"op": "difference", "inputs": ["b", "c", "x"]}})
+    mesh = crossed(1.5)
+    along = lambda axis: [f.name for f in detect(mesh).features if abs(f.axis[axis]) > 0.9]
+    edited(mesh, {"feature": along(2), "remove": True}, volume=24000 - 40*disc(1.5))
+    edited(mesh, {"feature": along(0), "remove": True}, volume=24000 - 20*disc(2))
+    with pytest.raises(CADError, match="cross each other"):
+        modify(mesh, [{"feature": along(2), "diameter": 3}, {"feature": along(0), "diameter": 2}])
+    edited(mesh, {"feature": along(2) + along(0), "remove": True}, volume=24000)
+
+
+def test_a_wall_interrupted_by_something_unknown_is_not_filled():
+    mesh = make({**BOX, "c": {"op": "cylinder", "radius": 3, "height": 50}, "w": {"op": "box", "size": [60, 3, 4]},
+                 "part": {"op": "difference", "inputs": ["b", "c", "w"]}})
+    with pytest.raises(CADError, match="interrupted"):
+        modify(mesh, [{"feature": "hole1", "remove": True}])
+    assert modify(mesh, [{"feature": "hole1", "diameter": 8}]).is_volume
+
+
+def test_a_post_inside_a_hole_stays():
+    # A pocket of 20 mm across with a hollow post standing in it, a little taller than the pocket.
+    mesh = make({**BOX, "p": {"op": "cylinder", "radius": 10, "height": 10}, "pt": {"op": "transform", "input": "p", "translate": [0, 0, 10]},
+                 "a": {"op": "cylinder", "radius": 4, "height": 8}, "at": {"op": "transform", "input": "a", "translate": [0, 0, 8]},
+                 "c": {"op": "cylinder", "radius": 1.5, "height": 5}, "ct": {"op": "transform", "input": "c", "translate": [0, 0, 10]},
+                 "d": {"op": "difference", "inputs": ["b", "pt"]}, "u": {"op": "union", "inputs": ["d", "at"]},
+                 "part": {"op": "difference", "inputs": ["u", "ct"]}})
+    names = {round(f.diameter): f.name for f in detect(mesh).features}
+    assert set(names) == {20, 8, 3}
+    for size in (18, 22):
+        edited(mesh, {"feature": names[20], "diameter": size}, volume=mesh.volume + 5*(disc(10) - disc(size/2)))
+    for size in (2, 4):
+        edited(mesh, {"feature": names[3], "diameter": size}, volume=mesh.volume + 4.5*(disc(1.5) - disc(size/2)))
+    edited(mesh, {"feature": names[3], "remove": True}, volume=mesh.volume + 4.5*disc(1.5))
+    both_orders(mesh, {"feature": names[20], "diameter": 18}, {"feature": names[3], "diameter": 4},
+                volume=mesh.volume + 5*(disc(10) - disc(9)) + 4.5*(disc(1.5) - disc(2)))
+    with pytest.raises(CADError, match="stands inside"):
+        modify(mesh, [{"feature": names[20], "move": [2, 0, 0]}])
+
+
 def test_push_a_face_takes_the_holes_along(plate):
     edited(plate, {"feature": "top", "offset": 3}, volume=plate.volume*8/5)
     edited(plate, {"feature": "top", "offset": -2}, volume=plate.volume*3/5)
@@ -244,6 +322,29 @@ def test_diff_sees_a_change_just_above_the_tolerance(plate):
     assert below["identical"] and below["volume_in_thinner_changes"] == pytest.approx(0.03*plate.volume/5, rel=1e-3)
 
 
+def test_corners_that_round_together_are_kept_apart():
+    from cdcad.mesh import separate_corners
+    box = trimesh.creation.box([80, 60, 40])
+    edge = box.edges_unique[0]
+    # Split one edge at two points a billionth apart, as crossing cutters can.
+    a, b = box.vertices[edge]
+    middle, close = (a + b)/2, (a + b)/2 + (b - a)*1e-11
+    faces = []
+    for face in box.faces:
+        if set(edge) <= set(face):
+            k = next(k for k in range(3) if {face[k], face[(k+1) % 3]} == set(edge))
+            start, end, top = face[k], face[(k+1) % 3], face[(k+2) % 3]
+            first, second = (8, 9) if start == edge[0] else (9, 8)
+            faces += [[start, first, top], [first, second, top], [second, end, top]]
+        else:
+            faces.append(face)
+    split = trimesh.Trimesh(np.vstack([box.vertices, middle, close]), faces, process=False)
+    result = separate_corners(split)
+    assert len(np.unique(result.vertices.astype(np.float32), axis=0)) == 10
+    assert np.abs(result.vertices - split.vertices).max() < 1e-4
+    export_bytes(result, "a.stl")
+
+
 def test_a_countersink_standing_proud_of_its_plate_exports():
     make({**BOX, "c": {"op": "cylinder", "radius": 2, "height": 30}, "k": {"op": "cone", "radius": 1, "radius_top": 4.5, "height": 5},
           "t": {"op": "transform", "input": "k", "translate": [0, 0, 8.5]}, "part": {"op": "difference", "inputs": ["b", "c", "t"]}})
@@ -266,6 +367,9 @@ def test_modify_command_reports_and_guards(tmp_path, capsys):
     report = run(capsys, "modify", SAMPLE, "-o", out, "--edit", "hole:4 diameter=5", "--edit", "top offset=4", "--stretch", "x", -20, 12)
     assert report["is_volume"] and report["extents"] == pytest.approx([92, 50, 22], abs=1e-4)
     assert sum(abs(f.diameter - 5) < 1e-3 for f in detect(load_mesh(out)).features if f.kind == "hole") == 4
+    run(capsys, "modify", SAMPLE, "-o", out, "--force", "--edit", "hole3 diameter=3", "--edit", "boss1 move=10,0,0")
+    screw = next(f for f in detect(load_mesh(out)).features if f.name == "hole3")
+    assert (screw.diameter, *screw.middle[:2]) == pytest.approx((3, 10, 0), abs=1e-3)
     assert "Did you mean" in run(capsys, "modify", SAMPLE, "-o", out, "--force", "--edit", "hole9 diameter=4", code=2)["hint"]
     assert "diamter" in run(capsys, "modify", SAMPLE, "-o", out, "--force", "--edit", "hole1 diamter=4", code=2)["error"]
 
@@ -277,6 +381,20 @@ def test_adopted_recipe_is_identical_until_a_parameter_changes(tmp_path, capsys)
     assert run(capsys, "diff", SAMPLE, recipe)["identical"]
     built = run(capsys, "build", recipe, "--out-dir", tmp_path, "--set", "hole_4=5", "--set", "top_offset=2")
     assert built["exports"][0]["is_volume"] and built["exports"][0]["extents"][2] == pytest.approx(20)
+
+
+def test_adopt_keeps_odd_sizes_and_skips_what_cannot_be_edited(tmp_path, capsys):
+    mesh = make({"t": {"op": "cylinder", "radius": 15, "height": 40}, "c": {"op": "cylinder", "radius": 2, "height": 10},
+                 "r": {"op": "transform", "input": "c", "rotate": [0, 90, 0], "translate": [17, 0, 0]},
+                 "h": {"op": "cylinder", "radius": 2.5527, "height": 50}, "u": {"op": "union", "inputs": ["t", "r"]},
+                 "part": {"op": "difference", "inputs": ["u", "h"]}})
+    (tmp_path/"a.stl").write_bytes(export_bytes(mesh, "a.stl"))
+    params = run(capsys, "adopt", tmp_path/"a.stl", "-o", tmp_path/"a.json")["params"]
+    assert params["hole_5_1054"] == 5.1054 and "boss_4" not in params
+    recipe = resolve_recipe(json.loads((tmp_path/"a.json").read_text()))
+    engine = Engine(recipe, tmp_path)
+    source, part = engine.get("solids", "source"), engine.get("solids", "part")
+    assert np.array_equal(source.vertices, part.vertices) and np.array_equal(source.faces, part.faces)
 
 
 def test_features_and_diff_pictures(tmp_path, capsys):

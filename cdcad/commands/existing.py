@@ -217,13 +217,21 @@ def adopt(args):
     source = Path(args.input).resolve()
     mesh = valid_mesh(load_mesh(source))
     found = detect(mesh)
-    params, edits, groups = {}, [], {}
-    for f in found.features:
-        if f.diameter:
-            groups.setdefault((f.kind, round(f.diameter, 3)), []).append(f.name)
-    for (kind, size), names in groups.items():
-        name = f"{kind}_{size:g}".replace(".", "_")
+    params, edits, groups = {}, [], []
+    for f in sorted((f for f in found.features if f.diameter), key=lambda f: (f.kind, f.diameter)):
+        if f.fixed(found.fine):
+            continue  # modify can't change it
+        if groups and groups[-1][0].kind == f.kind and f.diameter - groups[-1][0].diameter < 5e-5:
+            groups[-1].append(f)
+        else:
+            groups.append([f])
+    for group in groups:
+        size = round(group[0].diameter, 4)
+        name = base = f"{group[0].kind}_{size:g}".replace(".", "_")
+        while name in params:
+            name = f"{base}_{sum(p.startswith(base) for p in params) + 1}"
         params[name] = size
+        names = [f.name for f in group]
         edits.append({"feature": names if len(names) > 1 else names[0], "diameter": f"={name}"})
     for face in found.faces:
         if face.name in ("top", "bottom", "left", "right", "front", "back"):

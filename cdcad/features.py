@@ -93,6 +93,10 @@ class _End:
         fit = np.linalg.lstsq(matrix, t, rcond=None)[0]
         self.slope, self.c = fit[:2], float(fit[2])
         self.bend = float(np.abs(matrix @ fit - t).max())  # how far the rim is from flat
+        run = np.linalg.norm(np.diff(points, axis=0, append=points[:1]), axis=1)
+        rise = np.abs(np.diff(t, append=t[:1]))
+        # A rim that jumps from one corner to the next runs over a step, not along a surface.
+        self.stepped = bool(((rise > 2*run) & (rise > 0.1*np.ptp(points, axis=0).max()/2)).any())
         if np.abs(self.slope).max() < 1e-4:
             self.slope, self.c = np.zeros(2), float(t.mean()) if self.bend < 1e-3 else self.c
         self.open, self.tip = True, 0.0
@@ -110,6 +114,7 @@ class Feature:
         self.lo, self.hi, self.centre = lo, hi, centre
         self.measures = measures
         self.name = ""
+        self.gaps = np.zeros((0, 3))  # points where the wall is interrupted, as (u, v, t)
 
     @property
     def radius(self):
@@ -135,7 +140,14 @@ class Feature:
     def middle(self):
         return self.point(self.centre, (self.lo.c + self.hi.c)/2)[0]
 
-    def report(self):
+    def fixed(self, fine):
+        """Why this feature can't be edited, or None. Its ends must be well defined."""
+        bend = max(self.lo.bend, self.hi.bend)
+        if self.kind == "boss":
+            return "it meets a curved surface" if bend > fine else None
+        return "it opens onto a step or an uneven surface" if self.lo.stepped or self.hi.stepped else None
+
+    def report(self, fine=0.0):
         result = {"name": self.name, "kind": self.kind}
         if self.kind == "hex":
             result["across_flats"] = _number(self.diameter)
@@ -156,6 +168,8 @@ class Feature:
                 end, sign = (self.lo, -1) if self.lo.open else (self.hi, 1)
                 result["opens_at"] = _numbers(self.point(self.centre, end.c)[0])
                 result["opens_towards"] = _numbers(sign*self.axis)
+        if fine and self.fixed(fine):
+            result["not_editable"] = self.fixed(fine)
         return result
 
 
@@ -211,6 +225,7 @@ class Detected:
     def __init__(self, mesh):
         self.mesh = mesh
         self.scale = float(np.linalg.norm(mesh.extents)) or 1.0
+        self.fine = max(1e-5*self.scale, 1e-9)  # overlap that makes tools fuse cleanly
         self.features, self.rounds, self._lines = [], {}, {}
         pairs, angles = mesh.face_adjacency, mesh.face_adjacency_angles
         flat = angles < FLAT
@@ -303,8 +318,17 @@ class Detected:
             return
         feature = Feature(kind, axis, ring, _End(ring, low, centre), _End(ring, high, centre), centre, **measures)
         if feature.depth > 1e-4*self.scale:
+            feature.gaps = self._gaps(keys, t, order, ring)
             self._look_beyond(feature)
             self.features.append(feature)
+
+    def _gaps(self, keys, t, order, ring):
+        """Middles of the stretches where a corner of the wall is missing."""
+        by_corner = np.lexsort((t[:, 0], keys))
+        k, low, high = keys[by_corner], t[by_corner, 0], t[by_corner, 1]
+        gap = np.flatnonzero((k[1:] == k[:-1]) & (low[1:] - high[:-1] > 10*self.fine))
+        place = np.argsort(order)
+        return np.column_stack([ring[place[k[gap]]], (high[gap] + low[gap + 1])/2])
 
     def _look_beyond(self, feature):
         """Decide for each end whether it is open, closed by a floor, or closed by a drill point."""
@@ -422,7 +446,7 @@ class Detected:
         return float(np.linalg.norm(point - f.point(f.centre, t)[0]))
 
     def report(self, face_limit=MAX_FACES_LISTED):
-        result = {"features": [f.report() for f in self.features], "faces": [f.report() for f in self.faces[:face_limit]]}
+        result = {"features": [f.report(self.fine) for f in self.features], "faces": [f.report() for f in self.faces[:face_limit]]}
         if self.rounds:
             result["rounds"] = [{"radius": r, "edge": "convex" if convex else "concave", "count": n}
                                 for (r, convex), n in sorted(self.rounds.items())]
@@ -446,7 +470,7 @@ class _Editor:
         from .mesh import to_manifold
         self.found = detect(mesh)
         self.start = self.body = to_manifold(mesh)
-        self.fine = max(1e-5*self.found.scale, 1e-9)  # overlap that makes tools fuse cleanly
+        self.fine = self.found.fine
 
     def tool(self, feature, outer, lo, hi, inner=None):
         """A straight solid along the feature's axis. ``outer``/``inner`` are 2D rings; ``lo`` and
@@ -478,45 +502,91 @@ class _Editor:
         return lambda p: np.resize(heights, len(p)) + by
 
     @staticmethod
+    def lines(holes):
+        """(first, last) of the holes on one line. A hole that crosses a wider one is found as two
+        pieces, and the stretch between them is open as well."""
+        size = lambda f: f.diameter or f.measures["size"][0]
+        runs = {}
+        for hole in sorted(holes, key=lambda f: f.lo.c):
+            for first in runs:
+                if first.kind == hole.kind and abs(first.axis @ hole.axis) > 0.999999 and len(first.ring) == len(hole.ring) \
+                        and np.abs(first.centre - hole.centre).max() < 1e-3*size(hole) and abs(size(first) - size(hole)) < 1e-3*size(hole):
+                    runs[first] = max(runs[first], hole, key=lambda f: f.hi.c)
+                    break
+            else:
+                runs[hole] = hole
+        return runs.items()
+
+    @staticmethod
     def same(size, feature):
         """Sizes are reported to four decimals, so a reported size must count as unchanged."""
-        return abs(size - feature.diameter) <= min(2e-4, 1e-4*feature.diameter)
+        return abs(size - feature.diameter) <= max(6e-5, min(2e-4, 1e-4*feature.diameter))
 
     # ---- holes
 
-    def hole(self, feature, edit, notes):
+    def require_editable(self, feature):
+        reason = feature.fixed(self.fine)
+        if reason:
+            raise CADError(f"{feature.name} can't be edited: {reason}",
+                           hint="add or cut material there with a recipe: import the file, then union or difference")
+
+    def plan(self, feature, edit):
+        """(fill it first, but leave this diameter open, what to cut after: (centre, size, depth))."""
         size, depth = edit.get("diameter"), edit.get("depth")
         if feature.diameter is None and size is not None:
             raise CADError(f"{feature.name} is a {feature.kind}; diameter applies to round and hexagonal holes",
                            hint="remove it and cut a new one, or move it")
         if edit.get("remove"):
-            self.fill(feature, notes)
-            return
+            self.require_editable(feature)
+            return True, None, None
         centre = self.moved(feature, edit)
         size = feature.diameter if size is None else size
-        lo, hi = feature.lo, feature.hi
-        if depth is not None and lo.open == hi.open:
+        if depth is not None and feature.lo.open == feature.hi.open:
             raise CADError(f"{feature.name} is a through hole; depth applies to holes that end inside the part")
         same_place = np.allclose(centre, feature.centre, atol=self.fine)
         if feature.diameter is not None and same_place and depth is None and self.same(size, feature):
-            return  # already that size: leave the mesh exactly as it is
+            return False, None, None  # already that size: leave the mesh exactly as it is
+        self.require_editable(feature)
         shrinks = feature.diameter is not None and size < feature.diameter
-        if not same_place or shrinks or (depth is not None and depth < feature.depth):
-            self.fill(feature, notes)
-        ring = feature.ring + (centre - feature.centre) if feature.diameter is None else self.ring(feature, size, centre)
+        if same_place and depth is None:
+            return (True, size, None) if shrinks else (False, None, (centre, size, None))
+        if self.standing(feature):
+            raise CADError(f"Something stands inside {feature.name}, so it can only be resized or removed",
+                           hint="add or cut material there with a recipe: import the file, then union or difference")
+        return not same_place or shrinks or depth < feature.depth, None, (centre, size, depth)
+
+    def inside(self, feature, by=0.0):
+        """The space inside a hole's wall, drawn out by ``by`` at its open ends."""
+        lo, hi = feature.lo, feature.hi
+        return self.tool(feature, self.grown(feature, -10*self.fine), lambda p: lo.at(p) - (by if lo.open else 0),
+                         lambda p: hi.at(p) + (by if hi.open else 0))
+
+    def standing(self, feature):
+        """Does the part have material inside this hole, such as a post in a pocket?"""
+        space = self.inside(feature)
+        return (space ^ self.start).volume() > 1e-3*space.volume()
+
+    def cut(self, feature, centre, size, depth, notes):
+        lo, hi = feature.lo, feature.hi
+        unchanged = feature.diameter is None or self.same(size, feature)
+        ring = feature.ring + (centre - feature.centre) if unchanged else self.ring(feature, size, centre)
         ratio = 1 if feature.diameter is None else max(1, size/feature.diameter)
         margin = max(1e-3*float(np.linalg.norm(ring[0] - centre)), 5*self.fine)
-        ends = []
+        ends, longest = [], 0.0
         for end, sign in ((lo, -1), (hi, 1)):
             if end.open:
                 extra = margin + 1.5*end.bend*ratio**2 + self.lip(feature, end, sign, ring, centre, notes)
+                longest = max(longest, extra)
                 ends.append(lambda p, end=end, by=sign*extra: end.at(p) + by)
             elif depth is not None:
                 other = hi if end is lo else lo
                 ends.append(lambda p, at=other.c + sign*depth: np.full(len(p), at))
             else:
                 ends.append(lambda p, end=end: end.at(p))
-        self.body = self.body - self.tool(feature, ring, *ends)
+        cutter = self.tool(feature, ring, *ends)
+        if self.standing(feature):
+            cutter = cutter - self.inside(feature, 2*longest)
+        self.body = self.body - cutter
 
     def lip(self, feature, end, sign, ring, centre, notes):
         """Extra cutter length to clear a countersink or chamfer that a wider hole swallows."""
@@ -537,7 +607,36 @@ class _Editor:
             return 0.0
         return longest
 
-    def fill(self, feature, notes):
+    def crossings(self, feature, plans):
+        """The holes that open into this one's wall, which filling it must not close: (the space
+        of one, the edited features it belongs to)."""
+        from shapely import points as as_points
+        from shapely.geometry import Polygon
+        others = [f for f in self.found.features if f.kind != "boss" and f is not feature]
+        crossing, left, space = [], np.ones(len(feature.gaps), dtype=bool), self.inside(feature)
+        places = np.array([feature.point(g[:2], g[2])[0] for g in feature.gaps]).reshape(-1, 3)
+        for first, last in self.lines([f for f in others if abs(f.axis @ feature.axis) < 0.999]):
+            t = places @ first.axis
+            flat = as_points(places @ first.u, places @ first.v)
+            inside = Polygon(first.ring).buffer(10*self.fine).covers(flat) & (t > first.lo.c - first.lo.bend) & (t < last.hi.c + last.hi.bend)
+            void = self.tool(first, first.ring, first.lo.at, last.hi.at)
+            shared = (void ^ space).volume()
+            # Without a gap in the wall the other hole can only graze this one's end. A larger
+            # overlap means this hole is in something that stands inside the other, like a post.
+            if not inside.any() and not 0 < shared < 0.25*space.volume():
+                continue
+            if (void ^ self.start).volume() < 0.01*void.volume():
+                left &= ~inside
+                crossing.append((void, [f for f, *_ in plans if f is first or f is last]))
+        if left.any():
+            raise CADError(f"{feature.name} can't be filled: its wall is interrupted by an opening that isn't a recognised hole",
+                           hint="add or cut material there with a recipe: import the file, then union or difference")
+        return crossing
+
+    def fill(self, feature, open_size, plans, notes):
+        """Close a hole, or narrow it to ``open_size``. Holes that cross it stay open unless they
+        are removed as well."""
+        crossings = self.crossings(feature, plans)
         ring = self.grown(feature, 2*self.fine)
         ends = [self.own_end(feature, end, 0 if end.open else sign*2*self.fine)
                 for end, sign in ((feature.lo, -1), (feature.hi, 1))]
@@ -548,6 +647,20 @@ class _Editor:
                 rim = feature.point(ring, end.at(ring))
                 apex = feature.point(feature.centre, end.c + sign*(end.tip*1.02 + 2*self.fine))
                 plug = plug + manifold3d.Manifold.hull_points(np.vstack([rim, rim - sign*feature.axis*self.fine, apex]))
+        if open_size:
+            by = 0.1*feature.radius + 2*max(end.bend for end in (feature.lo, feature.hi))
+            plug = plug - self.tool(feature, self.ring(feature, open_size, feature.centre),
+                                    lambda p: feature.lo.at(p) - (by if feature.lo.open else 0),
+                                    lambda p: feature.hi.at(p) + (by if feature.hi.open else 0))
+        resized = {f.name for f, _, size, cut in plans if size or cut}
+        removed = {f.name for f, filled, size, cut in plans if filled and not size and not cut}
+        for void, edited in crossings:
+            names = {f.name for f in edited}
+            if names & resized:
+                raise CADError(f"{feature.name} and {min(names & resized)} cross each other, so they can't be changed together",
+                               hint="edit one, then run features on the result and edit the other")
+            if not names or names - removed:
+                plug = plug - void
         self.body = self.body + plug
         if any(end.bend >= self.fine for end in (feature.lo, feature.hi)):
             notes.append(f"{feature.name}: opens onto a curved surface; the patch is flat between the rim's points")
@@ -555,10 +668,14 @@ class _Editor:
     # ---- bosses
 
     def boss(self, feature, edit, notes):
+        """Change a boss where it stands; returns (its solid, the shift) when it has to move."""
         lo, hi = feature.lo, feature.hi  # open: a free end
-        if lo.bend > self.fine or hi.bend > self.fine:
-            raise CADError(f"{feature.name} meets a curved surface; editing such a boss is not supported")
         size, moved = edit.get("diameter"), self.moved(feature, edit)
+        stays = np.allclose(moved, feature.centre, atol=self.fine)
+        if not edit.get("remove") and stays and (size is None or self.same(size, feature)) and (
+                edit.get("height") is None or abs(edit["height"] - feature.depth) <= 1e-4):
+            return None
+        self.require_editable(feature)
         clear = 10*self.fine
         def region(ring, inner=None, free=clear, fixed=0.0):
             return self.tool(feature, ring, lambda p: lo.at(p) - (free if lo.open else fixed),
@@ -566,7 +683,7 @@ class _Editor:
         own = self.grown(feature, 2*self.fine)
         if edit.get("remove"):
             self.body = self.body - region(own)
-            return
+            return None
         if edit.get("height") is not None:
             free = [(end, sign) for end, sign in ((lo, -1), (hi, 1)) if end.open]
             if abs(edit["height"] - feature.depth) <= min(2e-4, 1e-4*feature.depth):
@@ -583,11 +700,29 @@ class _Editor:
                 self.body = self.body + region(new, self.grown(feature, -2*self.fine), free=0.0, fixed=2*self.fine)
             else:
                 self.body = self.body - region(own, new)
-        if not np.allclose(moved, feature.centre, atol=self.fine):
-            wide = own if size is None or size <= feature.diameter else self.ring(feature, size + 4*self.fine, feature.centre)
-            piece = self.body ^ region(wide, fixed=2*self.fine)
-            shift = feature.point(moved - feature.centre, 0)[0]
-            self.body = (self.body - region(wide)) + piece.translate(shift.tolist())
+        if stays:
+            return None
+        base = (lo, -1) if hi.open else (hi, 1)
+        for hole in self.found.features:
+            if self.carries(feature, hole):
+                # The hole goes along; what it cuts below the boss does not.
+                ends = [end.c if hole.axis @ feature.axis > 0 else -end.c for end in (hole.lo, hole.hi)]
+                if max(base[1]*(t - base[0].c) for t in ends) > clear:
+                    notes.append(f"{feature.name}: {hole.name} goes deeper than the boss; the part below stays where it was")
+        wide = own if size is None or size <= feature.diameter else self.ring(feature, size + 4*self.fine, feature.centre)
+        piece = self.body ^ region(wide, fixed=2*self.fine)
+        return piece, region(wide), feature.point(moved - feature.centre, 0)[0]
+
+    @staticmethod
+    def carries(boss, hole):
+        """Is this hole drilled into the boss, along it?"""
+        if hole.kind == "boss" or abs(boss.axis @ hole.axis) < 0.9999:
+            return False
+        middle = hole.middle
+        along = middle @ boss.axis
+        across = np.linalg.norm(middle - boss.point(boss.centre, along)[0])
+        overlap = min(boss.hi.c, along + hole.depth/2) - max(boss.lo.c, along - hole.depth/2)
+        return across < boss.radius and overlap > 0
 
     def moved(self, feature, edit):
         if "move" in edit and "to" in edit:
@@ -658,8 +793,27 @@ class _Editor:
         self.rims = {}
         for feature, _ in holes:
             self.rims.update(self._rims(feature))
-        for feature, edit in holes:
-            (self.boss if feature.kind == "boss" else self.hole)(feature, edit, notes)
+        bosses = [(f, e) for f, e in holes if f.kind == "boss"]
+        holes = [(f, e) for f, e in holes if f.kind != "boss"]
+        for boss, edit in bosses:
+            for hole, other in holes:
+                if {"move", "to"} & set(edit) and {"move", "to"} & set(other) and self.carries(boss, hole):
+                    raise CADError(f"{boss.name} takes {hole.name} along, so both cannot be moved",
+                                   hint=f"leave the move of {hole.name} out")
+        # In steps, so that the order of the edits never matters: a hole moved to where another
+        # one was must not be plugged when that one moves on.
+        plans = [(f, *self.plan(f, e)) for f, e in holes]
+        for feature, fill, open_size, _ in plans:
+            if fill:
+                self.fill(feature, open_size, plans, notes)
+        for feature, *_, cut in plans:
+            if cut:
+                self.cut(feature, *cut, notes)
+        lifted = [piece for f, e in bosses if (piece := self.boss(f, e, notes))]
+        for _, space, _ in lifted:
+            self.body = self.body - space
+        for piece, _, shift in lifted:
+            self.body = self.body + piece.translate(shift.tolist())
         for face, edit in faces:  # last, and found again, so they carry the edited holes along
             if edit["offset"]:
                 self.push(face.normal, face.offset, face.middle if len(face.faces) == 1 else
@@ -702,17 +856,17 @@ class _Editor:
 
 def modify(mesh, edits, notes=None):
     """The mesh with ``edits`` applied (see the ``modify`` operation)."""
-    from .mesh import from_manifold
+    from .mesh import from_manifold, separate_corners
     body, remarks = _Editor(mesh).run(edits)
     if notes is not None:
         notes.extend(remarks)
-    return mesh.copy() if body is None else from_manifold(body, "edited solid")
+    return mesh.copy() if body is None else separate_corners(from_manifold(body, "edited solid"))
 
 
 def stretch(mesh, axis, at, by):
     """Lengthen (or shorten) a solid at one plane: both sides keep their shape, and the
     cross-section at the plane fills the gap."""
-    from .mesh import from_manifold, to_manifold
+    from .mesh import from_manifold, separate_corners, to_manifold
     order = {"x": [1, 2, 0], "y": [2, 0, 1], "z": [0, 1, 2]}[axis]  # a rotation that puts the axis on Z
     matrix = np.zeros((3, 4))
     matrix[[0, 1, 2], order] = 1
@@ -740,4 +894,4 @@ def stretch(mesh, axis, at, by):
         filler = section.extrude(by + 2*fine).translate((0, 0, at - fine))
     else:
         return mesh.copy()
-    return from_manifold(_tidy(below + filler + above, 2*fine).transform(back), "stretched solid")
+    return separate_corners(from_manifold(_tidy(below + filler + above, 2*fine).transform(back), "stretched solid"))

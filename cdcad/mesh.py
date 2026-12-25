@@ -91,6 +91,26 @@ def from_manifold(manifold, what="result"):
                            process=False)
 
 
+def separate_corners(mesh):
+    """Move apart corners that are different but round to one point in float32, as STL stores
+    them, or lie within the 1e-8 that readers merge: joined, they would tear the mesh. The shift is a few rounding steps."""
+    vertices = np.array(mesh.vertices, dtype=np.float64)
+    for _ in range(4):
+        _, first, same = np.unique(np.round(vertices.astype(np.float32).astype(float), 8), axis=0, return_index=True, return_inverse=True)
+        extra = np.flatnonzero(first[same.ravel()] != np.arange(len(vertices)))
+        if not len(extra):
+            break
+        for i in extra:
+            around = np.unique(mesh.faces[(mesh.faces == i).any(axis=1)])
+            step = vertices[around].mean(axis=0) - vertices[i]
+            length = np.linalg.norm(step)
+            if length > 0:
+                vertices[i] += step/length*min(8*float(np.spacing(np.float32(np.abs(vertices[i]).max() + 1))), length/2)
+    else:
+        return mesh  # stacked too deep to help; the export check reports it
+    return trimesh.Trimesh(vertices=vertices, faces=mesh.faces, process=False)
+
+
 def planar_solid(geom, depth, plane="xy", center=(0, 0, 0)):
     mesh = trimesh.util.concatenate([trimesh.creation.extrude_polygon(p, depth, engine="earcut") for p in polygons(geom)])
     mesh.apply_translation([0, 0, -depth/2])

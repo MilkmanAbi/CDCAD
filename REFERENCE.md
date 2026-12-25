@@ -49,7 +49,9 @@ Names are handed out by position, from low X to high X. They belong to one file:
 
 Short form on the command line: `hole1 diameter=5`, `hole1,hole2 remove`, `hole:3.2 diameter=4`, `hole1 move=5,0,0`, `@10,5,0 diameter=4`. JSON objects work too, and recipes use those in `edits`. The report's `changes` shows which features changed and by how much. `--within X0 Y0 Z0 X1 Y1 Z1` refuses the edit, writing nothing, when anything outside the box would change.
 
-Limits: a hole that opens onto a curved surface is filled flat between its rim's points (a note says so), a moved hole doesn't take its countersink along, and bosses on curved surfaces are refused.
+The order of the edits doesn't matter. A boss that moves takes the holes drilled into it along.
+
+Limits: features marked `not_editable` (a boss on a curved surface, a hole that opens onto a step) are refused, and so is filling a hole whose wall has an opening that isn't a recognised hole; a hole that opens onto a curved surface is filled flat between its rim's points (a note says so), and a moved hole doesn't take its countersink along.
 
 `stretch` cuts at a plane, moves the far side and fills the gap with the cross-section, so nothing is scaled. Choose a plane that misses the holes. `diff` compares two files or recipes where they stand and ignores differences thinner than `--tolerance` (0.01 mm). `adopt` writes a recipe that imports the file and has its hole and boss sizes and outer faces as parameters; until one changes, it builds the same shape.
 
