@@ -1,7 +1,7 @@
-"""Headless preview pictures of a mesh: flat-shaded triangles drawn far-to-near with Pillow.
+"""Headless preview pictures of a mesh: shaded surfaces with their edges, whole or cut open.
 
-There is no OpenGL, so it works on servers, in CI and over SSH. Painter's ordering can
-misdraw triangles that pierce each other, which a preview can live with.
+There is no OpenGL, so it works on servers, in CI and over SSH. What is visible where comes
+from ``raster.Raster``.
 """
 import io
 
@@ -17,8 +17,12 @@ VIEWS = {
     "iso": ((-1, 1, -0.8), (0, 0, 1)),
 }
 GRID = ("iso", "front", "top", "right")
+SIDES = ("top", "front", "right", "bottom", "back", "left")
 BACKGROUND, INK, FAINT = (250, 250, 248), (40, 40, 44), (150, 150, 150)
 BASE = np.array([86, 132, 196], dtype=float)
+CUT, CUT_STRIPE = (238, 196, 120), (206, 150, 70)
+PARTS = np.array([[86, 132, 196], [214, 132, 60], [92, 160, 96], [190, 84, 96], [138, 112, 184], [150, 120, 92],
+                  [204, 122, 176], [120, 126, 134], [170, 164, 60], [70, 160, 172]], dtype=float)
 AXIS_COLOURS = {"X": (210, 60, 50), "Y": (60, 150, 60), "Z": (50, 90, 210)}
 
 
@@ -39,88 +43,135 @@ def _basis(view):
     return forward, right, np.cross(right, forward)
 
 
-def _panel(mesh, view, size, scale, centre, culled, base=BASE):
-    """One view as an RGB image of size x size (supersampled by the caller)."""
-    from PIL import Image, ImageDraw
+def _panel(mesh, view, size, scale, centre, culled, base=BASE, smooth=None, cut=None, parts=()):
+    """One view as an RGB image of size x size (supersampled by the caller), and for each of
+    ``parts`` a (name, x, y) on a pixel where it shows."""
+    from PIL import Image
+    from .raster import Raster
     forward, right, up = _basis(view)
-    image = Image.new("RGB", (size, size), BACKGROUND)
-    draw = ImageDraw.Draw(image)
-    v = mesh.vertices - centre
-    sx = size/2 + (v @ right)*scale
-    sy = size/2 - (v @ up)*scale
-    depth = v @ forward
-    faces = mesh.faces
+    if cut is not None:  # take away the half nearer to the viewer
+        normal = cut[0] if cut[0] @ forward <= 1e-9 else -cut[0]
+        cut = (normal, float(normal @ cut[0])*cut[1])
+    raster = Raster(mesh, forward, right, up, size, size, centre, scale, cut=cut, culled=culled)
     normals = mesh.face_normals
-    facing = normals @ forward
-    visible = facing < 0 if culled else np.ones(len(faces), dtype=bool)
     light = -forward*0.75 + up*0.55 - right*0.35
     light /= np.linalg.norm(light)
     lambert = np.abs(normals @ light) if not culled else np.clip(normals @ light, 0, None)
-    shade = 0.32 + 0.48*lambert + 0.2*np.abs(facing)
-    colours = np.clip(np.atleast_2d(base)*shade[:, None] + 40*shade[:, None], 0, 255).astype(int)
-    order = np.argsort(-depth[faces].mean(axis=1))
-    order = order[visible[order]]
-    px, py = sx[faces], sy[faces]
-    for f in order:
-        colour = tuple(colours[f])
-        draw.polygon([(px[f, 0], py[f, 0]), (px[f, 1], py[f, 1]), (px[f, 2], py[f, 2])], fill=colour, outline=colour)
-    return image
+    shade = 0.32 + 0.48*lambert + 0.2*np.abs(raster.facing)
+    colours = np.clip(np.atleast_2d(base)*shade[:, None] + 40*shade[:, None], 0, 255).astype(np.uint8)
+    pixels = np.full((size, size, 3), BACKGROUND, dtype=np.uint8)
+    pixels[raster.solid] = colours[raster.face[raster.solid]]
+    if cut is not None:
+        section = raster.section
+        stripes = (np.add.outer(np.arange(size), np.arange(size))//max(size//160, 2)) % 4 == 0
+        pixels[section] = CUT
+        pixels[section & stripes] = CUT_STRIPE
+    if smooth is not None:
+        lines = raster.lines(smooth)
+        for _ in range(max(1, round(size/900)) - 1):
+            lines[1:] |= lines[:-1].copy()
+            lines[:, 1:] |= lines[:, :-1].copy()
+        pixels[lines] = pixels[lines]*0.25 + np.array(INK)*0.75
+    spots = []
+    if parts:
+        owner = np.repeat(np.arange(len(parts)), [count for _, count in parts])
+        shown = np.where(raster.solid, owner[raster.face], -1)
+        for i, (name, _) in enumerate(parts):
+            y, x = np.nonzero(shown == i)
+            if len(x):
+                nearest = np.argmin((x - x.mean())**2 + (y - y.mean())**2)
+                spots.append((name, x[nearest]/size, y[nearest]/size))
+    return Image.fromarray(pixels), spots
 
 
-def render_png(mesh, view="grid", size=900, title=None, max_faces=250_000, colours=None, labels=()):
-    """PNG bytes of the mesh. ``view`` is one of VIEWS or "grid" (iso, front, top, right).
-    ``colours`` gives each face an RGB colour; ``labels`` are (text, point) pairs to write on it."""
+def parse_cut(text, bounds):
+    """'x', 'y' or 'z', optionally with =POSITION, as (normal, offset). The default is the middle."""
+    axis, equals, position = str(text).partition("=")
+    if axis not in ("x", "y", "z"):
+        raise CADError(f"Cannot cut at {text!r}", hint="use x, y or z, with a position if not the middle: z=4.5")
+    index = "xyz".index(axis)
+    try:
+        at = float(position) if equals else float(bounds[:, index].mean())
+    except ValueError as exc:
+        raise CADError(f"Cannot cut at {text!r}", hint="the position is a number in mm: z=4.5") from exc
+    lo, hi = bounds[:, index]
+    if not lo < at < hi:
+        raise CADError(f"The cut {axis}={at:g} misses the model", hint=f"it spans {axis} from {lo:g} to {hi:g}")
+    return np.eye(3)[index], at
+
+
+def part_colours(parts):
+    """A colour per triangle that tells the parts of a file apart."""
+    return np.repeat([PARTS[i % len(PARTS)] for i in range(len(parts))], [count for _, count in parts], axis=0)
+
+
+def render_png(mesh, view="grid", size=900, title=None, max_faces=1_000_000, colours=None, labels=(), cut=None, parts=()):
+    """PNG bytes of the mesh. ``view`` is one of VIEWS, "grid" (iso, front, top, right) or "sides"
+    (all six). ``colours`` gives each face an RGB colour; ``labels`` are (text, point) pairs to
+    write on it. ``cut`` ('x', 'z=4.5') takes away the nearer half and shows the material cut.
+    ``parts``, (name, number of faces) pairs, writes each part's name where it can be seen."""
     from PIL import Image, ImageDraw
-    if view != "grid" and view not in VIEWS:
-        raise CADError(f"Unknown view {view!r}", hint=f"views: grid, {', '.join(VIEWS)}")
+    from .raster import smooth_surfaces
+    sheets = {"grid": (GRID, 2), "sides": (SIDES, 3)}
+    if view not in sheets and view not in VIEWS:
+        raise CADError(f"Unknown view {view!r}", hint=f"views: {', '.join([*sheets, *VIEWS])}")
     if not 64 <= size <= 4096:
         raise CADError("Image size must be between 64 and 4096 pixels")
     if len(mesh.faces) == 0:
         raise CADError("Nothing to draw: the mesh has no faces")
+    culled = bool(mesh.is_watertight and mesh.is_winding_consistent)
+    if cut is not None:
+        if not culled:
+            raise CADError("A cut needs a closed model; this one has holes in its surface", hint="cdcad edit --repair may close it")
+        cut = parse_cut(cut, mesh.bounds)
     note = None
     if len(mesh.faces) > max_faces and colours is None:
         mesh = mesh.simplify_quadric_decimation(face_count=max_faces)
         note = f"preview simplified to {len(mesh.faces):,} faces"
-    views = GRID if view == "grid" else (view,)
-    cells = 2 if view == "grid" else 1
-    panel = size//cells
-    supersample = 2
+    views, columns = sheets.get(view, ((view,), 1))
+    rows = len(views)//columns
+    panel = size//columns
+    supersample = 2 if panel <= 1500 else 1
     inner = panel*supersample
     centre = mesh.bounds.mean(axis=0)
     radius = float(np.linalg.norm(mesh.extents))/2 or 1.0
-    scale = inner*0.45/radius
-    culled = bool(mesh.is_watertight and mesh.is_winding_consistent)
-    sheet = Image.new("RGB", (panel*cells, panel*cells), BACKGROUND)
+    scale = inner*0.4/(float(mesh.extents.max())/2 or 1.0) if view == "sides" else inner*0.45/radius
+    smooth = smooth_surfaces(mesh)
+    sheet = Image.new("RGB", (panel*columns, panel*rows), BACKGROUND)
     label_font = _font(max(11, panel//28))
     for index, name in enumerate(views):
-        image = _panel(mesh, name, inner, scale, centre, culled,
-                       BASE if colours is None else np.asarray(colours, dtype=float)).resize((panel, panel), Image.Resampling.LANCZOS)
+        image, spots = _panel(mesh, name, inner, scale, centre, culled,
+                       BASE if colours is None else np.asarray(colours, dtype=float), smooth, cut, parts)
+        if supersample > 1:
+            image = image.resize((panel, panel), Image.Resampling.LANCZOS)
         draw = ImageDraw.Draw(image)
         draw.text((10, 8), name, fill=INK, font=label_font)
         _axes(draw, name, panel, label_font)
-        _labels(draw, name, panel, scale/supersample, centre, labels, _font(max(10, panel//34)))
-        sheet.paste(image, ((index % cells)*panel, (index//cells)*panel))
+        places = [(name_, *(panel/2 + ((np.asarray(point, dtype=float) - centre) @ way)*sign*scale/supersample
+                            for way, sign in zip(_basis(name)[1:], (1, -1)))) for name_, point in labels]
+        _labels(draw, panel, places + [(part, x*panel, y*panel) for part, x, y in spots], _font(max(10, panel//34)))
+        sheet.paste(image, ((index % columns)*panel, (index//columns)*panel))
     draw = ImageDraw.Draw(sheet)
-    if cells > 1:
-        draw.line([(panel, 0), (panel, 2*panel)], fill=(220, 220, 216), width=1)
-        draw.line([(0, panel), (2*panel, panel)], fill=(220, 220, 216), width=1)
+    for i in range(1, columns):
+        draw.line([(i*panel, 0), (i*panel, sheet.height)], fill=(220, 220, 216), width=1)
+    for i in range(1, rows):
+        draw.line([(0, i*panel), (sheet.width, i*panel)], fill=(220, 220, 216), width=1)
     x, y, z = mesh.extents
     caption = f"{x:.3g} x {y:.3g} x {z:.3g} mm" + (f" | {title}" if title else "") + (f" | {note}" if note else "")
+    if cut is not None:
+        caption += f" | cut at {'xyz'[int(np.argmax(cut[0]))]}={cut[1]:g}"
     small = _font(max(10, size//60))
     width = draw.textlength(caption, font=small)
     draw.text((sheet.width - width - 10, sheet.height - small.size - 8), caption, fill=FAINT, font=small)
     buffer = io.BytesIO()
-    sheet.save(buffer, format="PNG", optimize=True)
+    sheet.save(buffer, format="PNG", compress_level=6)
     return buffer.getvalue()
 
 
-def _labels(draw, view, panel, scale, centre, labels, font):
-    """Names next to a dot at each point, spread out where they would overlap."""
-    _, right, up = _basis(view)
+def _labels(draw, panel, places, font):
+    """Names next to a dot at each (text, x, y), spread out where they would overlap."""
     taken = []
-    for text, point in labels:
-        offset = np.asarray(point, dtype=float) - centre
-        x, y = panel/2 + (offset @ right)*scale, panel/2 - (offset @ up)*scale
+    for text, x, y in places:
         draw.ellipse([x-2, y-2, x+2, y+2], fill=(200, 40, 40))
         width, height = draw.textlength(text, font=font), font.size + 3
         left, top = min(x + 5, panel - width - 2), y - height/2
@@ -149,6 +200,8 @@ def _axes(draw, view, panel, font):
 def describe_view(view):
     if view == "grid":
         return "2x2: iso, front (from -Y), top (from +Z), right (from +X)"
+    if view == "sides":
+        return "top, front, right above bottom, back, left; all at one scale"
     forward, right, up = _basis(view)
     return f"looking along {np.round(forward, 2).tolist()}, right {np.round(right, 2).tolist()}, up {np.round(up, 2).tolist()}"
 

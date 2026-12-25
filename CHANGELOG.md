@@ -10,17 +10,21 @@ New:
 - `cdcad trace` and the `trace` profile: outlines from logos, scans, and photos of flat objects on a sheet of paper.
 - `import` reads STEP files with the B-rep kernel and keeps them exact.
 - Parts: `inspect` lists the named parts of a 3MF or STEP file. `--part NAME` (inspect, render, features, modify, diff, adopt) and `part` on `import` pick one; `modify --part` keeps the others. `split` uses the file's own parts.
+- `cdcad views`: the six sides of a model as flat drawings with measurements, as JSON, plain text, character maps, SVG or PNG. MCP tool `cdcad_views`.
+- `cdcad render --view sides` draws all six sides and `--cut` shows the inside. Files with several parts get a colour per part.
 - `cdcad render --labels` writes feature names on the picture. MCP tools `cdcad_features`, `cdcad_modify` and `cdcad_diff`.
 - `cdcad gui`: a local page on 127.0.0.1 where you edit a recipe, set its parameters, validate, build and preview it. It calls a JSON API that describes itself (`GET /api`, `GET /api/schema`); failures carry a stable `code` and a `hint`, and requests whose Host or Origin is not local are refused. `--no-browser` prints the address only; `--port 0` picks a free port.
 - `revolve` (full or partial turn of a hole-free profile on the axis side) and `loft` (sections with increasing z; ruled or smooth) are exact on the B-rep kernel. Other profiles stay on meshes.
 
 Changed:
 
+- `cdcad render` draws edges and no longer misdraws surfaces that overlap in depth.
 - A `segments` count on `cylinder`, `cone`, `torus` or `revolve` (and `subdivisions` on `sphere`) gives exactly that many flat sides with the B-rep kernel too. `segments: 6` was a hexagon on meshes and round on the kernel, so a nut pocket depended on what was installed. Leave the count out for a true curve.
 
 Fixed:
 
 - 3MF: support objects, objects marked as not printable, and slicer modifiers were counted as material. They are left out and `inspect` says so.
+- 3MF files that repeat a few points were taken for open meshes.
 - STEP files with solids that touch could be read but not built. Each solid is now its own body.
 - Faceted STEP files of some meshes, and of any mesh with several bodies, read back as open shells.
 - STEP names with characters outside ASCII stopped the export.

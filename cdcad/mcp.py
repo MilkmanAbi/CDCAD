@@ -56,7 +56,8 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {
          **RECIPE_INPUT, "mesh": {"type": "string", "description": "A mesh file to draw instead of a recipe"}, "part": PART,
          "solid": {"type": "string", "description": "Recipe solid (default: the first export)"},
-         "view": {"type": "string", "enum": ["grid", "iso", "front", "back", "left", "right", "top", "bottom"]},
+         "view": {"type": "string", "enum": ["grid", "sides", "iso", "front", "back", "left", "right", "top", "bottom"]},
+         "cut": {"type": "string", "description": "Cut open at x, y or z (the middle, or e.g. z=4.5) to see inside"},
          "size": {"type": "integer", "minimum": 64, "maximum": 2048},
          "save_to": {"type": "string", "description": "Also keep the PNG at this path"}}}},
     {"name": "cdcad_inspect", "title": "Inspect a mesh file",
@@ -70,6 +71,18 @@ TOOLS = [
                     "position, axis, depth and whether it goes through. Start here when changing an existing model.",
      "inputSchema": {"type": "object", "required": ["path"], "properties": {
          "path": {"type": "string", "description": "A mesh file, or a recipe .json"}, "part": PART, "solid": {"type": "string", "description": "Recipe solid (default: the first export)"}}}},
+    {"name": "cdcad_views", "title": "The six sides as 2D drawings",
+     "description": "Each side of a model seen straight on, in plain sentences: width, height, flat levels with their depth, and every "
+                    "hole and boss with its size and position from the lower-left corner. The easiest way to understand a part's "
+                    "shape and dimensions. Names match cdcad_modify.",
+     "inputSchema": {"type": "object", "required": ["path"], "properties": {
+         "path": {"type": "string", "description": "A mesh file, or a recipe .json"}, "part": PART,
+         "solid": {"type": "string", "description": "Recipe solid (default: the first export)"},
+         "sides": {"type": "array", "items": {"type": "string", "enum": ["top", "front", "right", "bottom", "back", "left"]},
+                   "description": "Default: all six"},
+         "format": {"type": "string", "enum": ["text", "json"], "description": "Default text"},
+         "map": {"type": "boolean", "description": "Add each side as a map of characters; use it if you cannot see pictures"},
+         "image": {"type": "boolean", "description": "Add a dimensioned drawing (default false)"}}}},
     {"name": "cdcad_modify", "title": "Edit an existing model",
      "description": "Resize, move, deepen or remove named features, push flat faces, and stretch a part without distorting its "
                     "holes. Writes a new file and reports what changed. Names come from cdcad_features and refer to the input.",
@@ -155,6 +168,8 @@ class Server:
             argv = ["features", str(arguments["path"]), *_part(arguments)]
             argv += ["--solid", str(arguments["solid"])] if arguments.get("solid") else []
             return [{"type": "text", "text": json.dumps(self.run(argv))}]
+        if name == "cdcad_views":
+            return self.views(arguments)
         if name == "cdcad_modify":
             argv = ["modify", str(arguments["path"]), "-o", str(arguments["output"]), *_part(arguments)]
             for edit in arguments.get("edits") or []:
@@ -185,6 +200,26 @@ class Server:
         summary.pop("image", None)
         return [{"type": "image", "data": data, "mimeType": "image/png"}, {"type": "text", "text": json.dumps(summary)}]
 
+    def views(self, arguments):
+        argv = ["views", str(arguments["path"]), *_part(arguments)]
+        argv += ["--solid", str(arguments["solid"])] if arguments.get("solid") else []
+        for side in arguments.get("sides") or []:
+            argv += ["--side", str(side)]
+        argv += ["--map"] if arguments.get("map") else []
+        argv += ["--text"] if arguments.get("format", "text") == "text" else []
+        with tempfile.TemporaryDirectory() as folder:
+            target, content = os.path.join(folder, "views.png"), []
+            answer = self.run(argv + (["-o", target] if arguments.get("image") else []))
+            if arguments.get("image"):
+                with open(target, "rb") as f:
+                    content.append({"type": "image", "data": base64.b64encode(f.read()).decode("ascii"), "mimeType": "image/png"})
+        if isinstance(answer, dict):
+            answer.pop("path", None)
+            answer = json.dumps(answer)
+        else:
+            answer = "\n".join(line for line in answer.splitlines() if not line.startswith("Drawing: "))
+        return [*content, {"type": "text", "text": answer}]
+
     def render(self, arguments):
         if "mesh" in arguments:
             argv, stdin = ["render", str(arguments["mesh"])], ""
@@ -193,6 +228,7 @@ class Server:
         if arguments.get("solid"):
             argv += ["--solid", arguments["solid"]]
         argv += _part(arguments)
+        argv += ["--cut", str(arguments["cut"])] if arguments.get("cut") else []
         argv += ["--view", arguments.get("view", "grid"), "--size", str(arguments.get("size", 800))]
         with tempfile.TemporaryDirectory() as folder:
             target = arguments.get("save_to") or os.path.join(folder, "preview.png")
@@ -224,7 +260,7 @@ class Server:
             result = {"protocolVersion": version, "capabilities": {"tools": {"listChanged": False}},
                       "serverInfo": {"name": "cdcad", "title": "CDCAD", "version": VERSION},
                       "instructions": "CDCAD edits existing meshes and builds new ones from JSON recipes. Call cdcad_guide first; "
-                                      "to change a model use cdcad_features, cdcad_modify and cdcad_diff; "
+                                      "to understand a model use cdcad_views; to change it use cdcad_features, cdcad_modify and cdcad_diff; "
                                       "use cdcad_render to look at a recipe before building it."}
         elif method == "ping":
             result = {}

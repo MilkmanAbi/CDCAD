@@ -138,6 +138,13 @@ profiles and 3D solids; nodes refer to each other by name, in any order.
 Every command prints one JSON object. On failure it exits 2 and prints {"ok": false, "error",
 "type", "hint"} to stderr; the hint usually names the fix (a misspelling, the right place).
 
+## Understanding a model
+- `cdcad views part.stl --text` describes the six sides as flat drawings: size, flat levels with
+  depth, holes and bosses with positions from the lower-left corner. `--side top` for one side,
+  `--map` adds character maps (no eyes needed), `-o part.png` or `.svg` a dimensioned drawing.
+- `cdcad render part.stl -o p.png --view sides` shows all sides, `--cut y` or `--cut z=4.5` the inside.
+- `cdcad inspect a.3mf` lists the parts of a file; `--part NAME` works on one of them.
+
 ## Changing an existing model
 1. `cdcad features part.stl --image names.png` lists holes, slots, pockets, bosses and flat faces
    with names, sizes and positions.

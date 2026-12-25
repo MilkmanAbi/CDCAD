@@ -439,7 +439,12 @@ def read_3mf_model(file):
                                   for t in mesh.iter(f"{{{NS_3MF}}}triangle")], dtype=np.int64).reshape(-1, 3)
                 if len(faces) and (faces.min() < 0 or faces.max() >= len(vertices)):
                     raise CADError(f"3MF object {object_id} has triangle indices out of range")
-                pieces.append((label, trimesh.Trimesh(vertices=vertices, faces=faces, process=False).apply_transform(matrix)))
+                piece = trimesh.Trimesh(vertices=vertices, faces=faces, process=False)
+                if not piece.is_watertight:  # some programs write a point once per triangle
+                    joined = piece.copy()
+                    joined.merge_vertices()
+                    piece = joined if joined.is_watertight else piece
+                pieces.append((label, piece.apply_transform(matrix)))
             components = obj.find(f"{{{NS_3MF}}}components")
             if components is not None:
                 for component in components.findall(f"{{{NS_3MF}}}component"):
@@ -523,6 +528,7 @@ def load_mesh(file, part=None):
     model = load_model(file)
     mesh = model.mesh if part is None else model.part(part)
     mesh.notes = model.notes
+    mesh.parts = [(name, len(body.faces)) for name, body in model.parts] if part is None and len(model.parts) > 1 else []
     return mesh
 
 
