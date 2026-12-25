@@ -166,6 +166,21 @@ TOOLS = [
          "path": {"type": "string", "description": "A .gcode file or sliced .3mf"}, "model": {"type": "string", "description": "The model it should match"},
          "bed": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}, "layer": {"type": "integer", "description": "Draw only this layer"},
          "image": {"type": "boolean", "description": "Default true"}}}},
+    {"name": "cdcad_scan", "title": "Clean up and measure a 3D scan",
+     "description": "Turns a point cloud or scanned mesh into a closed solid without the table, and measures its flat faces, holes and round "
+                    "bosses. Without output it only reports what is in the scan. Look at that first: it lists separate things to pick from.",
+     "inputSchema": {"type": "object", "required": ["path"], "properties": {
+         "path": {"type": "string", "description": "PLY, XYZ, PTS, CSV, PCD, LAS, OBJ, STL, GLB or 3MF"},
+         "output": {"type": "string", "description": "The solid to write, such as part.stl"},
+         "points": {"type": "string", "description": "Also write the cleaned points (.ply or .xyz)"},
+         "from": {"type": "string", "description": "Unit of the scan's numbers; phones mostly use m"},
+         "up": {"type": "string", "enum": ["x", "y", "z", "-x", "-y", "-z"], "description": "The scan's upward direction, used when no floor is found"},
+         "floor": {"type": "string", "enum": ["auto", "yes", "no"], "description": "Remove the surface it stands on; yes for a cluttered table"},
+         "pick": {"type": "integer", "minimum": 1, "description": "Which separate thing, counted from the largest"},
+         "crop": {"type": "array", "items": {"type": ["number", "string"]}, "minItems": 6, "maxItems": 6, "description": "x0 y0 z0 x1 y1 z1 in the scan's coordinates, in mm"},
+         "detail": {"type": ["number", "string"], "description": "Smallest detail to keep, in mm"},
+         "keep_position": {"type": "boolean"}, "force": {"type": "boolean", "description": "Replace existing files"},
+         "image": {"type": "boolean", "description": "Default true; needs output"}}}},
     {"name": "cdcad_run", "title": "Run several commands",
      "description": "Run cdcad command lines one after another and get every result in one answer. Stops at the first failure. "
                     "Use it for a sequence you already know, such as modify, diff and inspect.",
@@ -306,6 +321,14 @@ class Server:
             wanted = arguments.get("image") is not False
             argv += ["--layer", str(arguments["layer"])] if arguments.get("layer") and wanted else []
             return self.pictured(argv, wanted)
+        if name == "cdcad_scan":
+            argv = ["scan", str(arguments["path"])]
+            for key in ("output", "points", "from", "up", "floor", "pick", "detail"):
+                argv += [f"--{key}={arguments[key]}"] if arguments.get(key) is not None else []
+            argv += ["--crop", *map(str, arguments["crop"])] if arguments.get("crop") else []
+            for key in ("keep_position", "force"):
+                argv += ["--" + key.replace("_", "-")] if arguments.get(key) else []
+            return self.pictured(argv, bool(arguments.get("output")) and arguments.get("image") is not False)
         if name == "cdcad_run":
             return [{"type": "text", "text": json.dumps(report)}
                     for report in self.run_lines(arguments["commands"], bool(arguments.get("keep_going")))]

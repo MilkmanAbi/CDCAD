@@ -165,6 +165,13 @@ In a recipe the same is import, then modify and stretch, then any boolean. `cdca
 `cdcad layers drawing.dxf -o part.stl --layer OUTLINE=5 --layer RIBS=5..12 --layer HOLES=cut` gives each
 layer, shape id or colour of a DXF or SVG its own height; without --layer it lists them.
 
+## From a 3D scan
+
+`cdcad scan part.ply --from m` says what a scan holds before you make anything of it: its size, the table it stands on, separate
+things, and the flat faces, holes and round bosses with their sizes and distances. `-o part.stl` makes a closed solid of it, upright
+on z = 0 without the table. For an exact part, take the measured sizes, round them to what was meant, and write a recipe; use the
+solid itself for organic shapes or as something to compare with. `not_scanned` lists the areas the scanner never saw.
+
 ## To the printer
 `cdcad slice part.stl -o part.gcode --settings project.3mf --image p.png` slices with the OrcaSlicer, Bambu Studio
 or PrusaSlicer on this computer, using the printer and presets of a project saved there. Without one, `--bed 220 220 250

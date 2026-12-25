@@ -88,34 +88,71 @@ def _start(kind, points, normals):
     return best[1] if best else None
 
 
-def fit(kind, points, normals, noise=0.0):
-    """``kind`` fitted to the points, ignoring stray ones, or None when it makes no sense."""
-    from scipy.optimize import least_squares
+def fit(kind, points, normals, noise=0.0, settled=1e-9):
+    """``kind`` fitted to the points, ignoring stray ones, or None when it makes no sense. It stops
+    when a step improves the fit by less than the share ``settled``."""
     guess = _start(kind, points, normals)
     if guess is None or not np.isfinite(guess.point).all():
         return None
     size = float(np.linalg.norm(np.ptp(points, axis=0))) or 1.0
-    if kind == "plane":
-        u, v = _basis(guess.axis)
-        build = lambda x: Fitted("plane", guess.point + size*x[2]*guess.axis, _unit(guess.axis + x[0]*u + x[1]*v))
-        start = np.zeros(3)
-    elif kind == "sphere":
-        build = lambda x: Fitted("sphere", guess.point + size*x[:3], radius=guess.radius + size*x[3])
-        start = np.zeros(4)
-    else:
-        u, v = _basis(guess.axis)
-        def build(x):
-            return Fitted(kind, guess.point + size*(x[2]*u + x[3]*v), _unit(guess.axis + x[0]*u + x[1]*v), guess.radius + size*x[4],
-                          guess.slope + x[5] if kind == "cone" else 0.0)
-        start = np.zeros(6 if kind == "cone" else 5)
-    if len(points) < len(start):
+    if len(points) < {"plane": 3, "sphere": 4, "cylinder": 5, "cone": 6}[kind]:
         return None
-    try:
-        found = least_squares(lambda x: build(x).distance(points)/size, start, loss="soft_l1", f_scale=max(noise/size, 1e-6), max_nfev=60)
-    except (ValueError, np.linalg.LinAlgError):
-        return None
-    result = build(found.x)
+    # Gauss-Newton with damping; points far off count less and less (the "soft L1" loss).
+    scale, damping, result = max(noise, 1e-6*size), 1e-4, guess
+    cost = lambda off: float(np.sqrt(1 + (off/scale)**2).sum())
+    off, build = result.distance(points), None
+    now = cost(off)
+    for _ in range(60):
+        if build is None:
+            rows, build = _change(result, points, size)
+            weight = 1/np.sqrt(1 + (off/scale)**2)
+            square, slope = (rows*weight[:, None]).T @ rows, rows.T @ (weight*off)
+        try:
+            step = np.linalg.solve(square + damping*np.diag(np.diag(square) + 1e-12), -slope)
+        except np.linalg.LinAlgError:
+            return None
+        tried = build(step)
+        after = tried.distance(points)
+        new = cost(after)
+        if not new < now:
+            damping *= 10
+            if damping > 1e6:
+                break
+            continue
+        done = now - new < settled*now
+        result, off, now, damping, build = tried, after, new, max(damping/10, 1e-9), None
+        if done:
+            break
     return result if result.radius is None or 0 < result.radius < 1e4*size else None
+
+
+def _change(s, points, size):
+    """(how each point's distance to the surface changes with its parameters, surface for a step of them)."""
+    if s.kind == "sphere":
+        away = points - s.point
+        away = away/np.maximum(np.linalg.norm(away, axis=1), 1e-12)[:, None]
+        rows = np.column_stack([-away, -np.ones(len(points))])*size
+        return rows, lambda x: Fitted("sphere", s.point + size*x[:3], radius=s.radius + size*x[3])
+    # Turned about the middle of the points, so that turning and shifting stay apart.
+    u, v = _basis(s.axis)
+    point = s.point + ((points.mean(axis=0) - s.point) @ s.axis)*s.axis if s.kind == "cylinder" else s.point
+    away = points - point
+    if s.kind == "plane":
+        rows = np.column_stack([away @ u, away @ v, np.full(len(points), -size)])
+        return rows, lambda x: Fitted("plane", point + size*x[2]*s.axis, _unit(s.axis + x[0]*u + x[1]*v))
+    height = away @ s.axis
+    out = away - height[:, None]*s.axis
+    reach = np.maximum(np.linalg.norm(out, axis=1), 1e-12)
+    ou, ov = out @ u/reach, out @ v/reach
+    if s.kind == "cylinder":
+        rows = np.column_stack([-height*ou, -height*ov, -size*ou, -size*ov, np.full(len(points), -size)])
+    else:
+        k, long = s.slope, math.hypot(1, s.slope)
+        au, av = away @ u, away @ v
+        rows = np.column_stack([-height*ou - k*au, -height*ov - k*av, -size*ou, -size*ov, np.full(len(points), -size),
+                                -height - (reach - s.radius - k*height)*k/long**2])/long
+    return rows, lambda x: Fitted(s.kind, point + size*(x[2]*u + x[3]*v), _unit(s.axis + x[0]*u + x[1]*v), s.radius + size*x[4],
+                                  s.slope + x[5] if s.kind == "cone" else 0.0)
 
 
 def _unit(v):
@@ -166,3 +203,218 @@ def continue_surface(mesh, rim, inside, allowed, reach):
         if np.median(np.abs(surface.distance(corners))) <= allowed and off.max() <= allowed + 1.5*facets and facets < 0.5*reach:
             return surface
     return None
+
+
+# ---- measuring a cloud of points
+
+def _slopes(surface, points):
+    """Unit normals of a fitted surface at the points nearest to ``points``, pointing away from its middle."""
+    if surface.kind == "plane":
+        return np.broadcast_to(surface.axis, points.shape)
+    away = points - surface.point
+    if surface.kind != "sphere":
+        away = away - (away @ surface.axis)[:, None]*surface.axis
+        if surface.kind == "cone":
+            away = away/np.maximum(np.linalg.norm(away, axis=1), 1e-12)[:, None] - surface.slope*surface.axis
+    return away/np.maximum(np.linalg.norm(away, axis=1), 1e-12)[:, None]
+
+
+def _guesses(points, normals, tree, rng, size, axes, count):
+    """Planes, cylinders and spheres through a few neighbouring points. ``axes`` are directions
+    that cylinders are likely to have, such as those of the flat faces found so far."""
+    seeds = rng.integers(0, len(points), count)
+    near = tree.query(points[seeds], size, workers=-1)[1]
+    other = near[np.arange(count), rng.integers(near.shape[1]//3, near.shape[1], count)]
+    p, n, q, m = points[seeds], normals[seeds], points[other], normals[other]
+    found = [Fitted("plane", a, b) for a, b in zip(p[::3], n[::3])]
+    axis = np.cross(n, m)
+    turn = np.linalg.norm(axis, axis=1)
+    reach = float(np.linalg.norm(np.ptp(points, axis=0)))
+    for k in np.flatnonzero(turn > 0.12):
+        a = axis[k]/turn[k]
+        gap = q[k] - p[k]
+        across = gap - (gap @ a)*a
+        # p - r*n and q - r*m meet on the axis (in the plane across it).
+        change = n[k] - m[k]
+        r = -(across @ change)/max(change @ change, 1e-12)
+        if 0 < abs(r) < reach:
+            found.append(Fitted("cylinder", p[k] + r*n[k], a, abs(float(r))))
+    third = points[near[np.arange(count), rng.integers(near.shape[1]//3, near.shape[1], count)]]
+    for a in axes:  # seen along a known axis, three points give a circle
+        u, v = _basis(a)
+        (x0, y0), (x1, y1), (x2, y2) = ((w @ u, w @ v) for w in (p, q, third))
+        x1, y1, x2, y2 = x1 - x0, y1 - y0, x2 - x0, y2 - y0
+        cross = 2*(x1*y2 - x2*y1)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            cx = (y2*(x1*x1 + y1*y1) - y1*(x2*x2 + y2*y2))/cross
+            cy = (x1*(x2*x2 + y2*y2) - x2*(x1*x1 + y1*y1))/cross
+            r = np.hypot(cx, cy)
+            facing = np.abs(cx*(n @ u) + cy*(n @ v))/r
+        for k in np.flatnonzero(np.isfinite(r) & (r < reach) & (facing > 0.9)):
+            found.append(Fitted("cylinder", p[k] + cx[k]*u + cy[k]*v, a, float(r[k])))
+    bend = n - m
+    r = -((q - p)*bend).sum(axis=1)/np.maximum((bend*bend).sum(axis=1), 1e-12)
+    for k in np.flatnonzero((np.linalg.norm(bend, axis=1) > 0.15) & (np.abs(r) < reach) & (r != 0)):
+        if np.linalg.norm((p[k] + r[k]*n[k]) - (q[k] + r[k]*m[k])) < 0.1*abs(r[k]):
+            found.append(Fitted("sphere", p[k] + r[k]*n[k], radius=abs(float(r[k]))))
+    return found
+
+
+def _score(surface, points, normals, allowed, turn=0.94):
+    return (np.abs(surface.distance(points)) < allowed) & (np.abs((_slopes(surface, points)*normals).sum(axis=1)) > turn)
+
+
+def _counts(surfaces, points, normals, allowed, turn=0.94):
+    """How many points lie on each of many planes, cylinders and spheres, all at once."""
+    middle = points.mean(axis=0)
+    x = points - middle
+    p = np.array([s.point for s in surfaces]) - middle
+    a = np.array([np.zeros(3) if s.kind == "sphere" else s.axis for s in surfaces])
+    flat = np.array([s.kind == "plane" for s in surfaces])
+    r = np.array([s.radius or 0.0 for s in surfaces])
+    height, lean = x @ a.T - (p*a).sum(axis=1), normals @ a.T
+    away = np.sqrt(np.maximum((x*x).sum(axis=1)[:, None] - 2*x @ p.T + (p*p).sum(axis=1) - height**2, 1e-24))
+    facing = ((normals*x).sum(axis=1)[:, None] - normals @ p.T - height*lean)/away
+    off, facing = np.where(flat, height, away - r), np.where(flat, lean, facing)
+    return ((np.abs(off) < allowed) & (np.abs(facing) > turn)).sum(axis=0)
+
+
+def smoothed(points, normals, count=24):
+    """Normals averaged with those of neighbours that point about the same way, so edges stay sharp."""
+    from scipy.spatial import cKDTree
+    near = cKDTree(points).query(points, min(count, len(points)), workers=-1)[1]
+    for _ in range(2):
+        around = normals[near]
+        same = np.einsum("nkj,nj->nk", around, normals) > 0.85
+        normals = np.einsum("nkj,nk->nj", around, same)
+        normals = normals/np.maximum(np.linalg.norm(normals, axis=1), 1e-12)[:, None]
+    return normals
+
+
+def find_shapes(points, normals, noise, spacing, most=60):
+    """The planes, cylinders and spheres a cloud is made of, largest first: (Fitted, indices of
+    its points). What fits none of them is left out."""
+    from scipy.spatial import cKDTree
+    from .scan import clusters
+    rng = np.random.default_rng(5)
+    chosen = np.arange(len(points)) if len(points) <= 50_000 else np.sort(rng.choice(len(points), 50_000, replace=False))
+    spacing = spacing*math.sqrt(len(points)/len(chosen))
+    points, normals = np.asarray(points)[chosen], smoothed(np.asarray(points)[chosen], np.asarray(normals)[chosen])
+    allowed, least = max(3*noise, 0.02*spacing), max(50, len(points)//500)
+    found, axes = [], []
+
+    def largest(pool, tries):
+        """The best shape among some of the points, and what is left of them."""
+        some = pool[rng.choice(len(pool), min(len(pool), 4000), replace=False)]
+        tree = cKDTree(points[pool])
+        guesses = [g for size in (60, 400, 2500) if size < 2*len(pool) or size == 60
+                   for g in _guesses(points[pool], normals[pool], tree, rng, min(len(pool), size), axes, 120)]
+        if len(pool) < 3000:  # perhaps it is all one shape
+            guesses += [g for g in (fit(kind, points[some], normals[some], noise) for kind in ("cylinder", "sphere")) if g]
+        counts = _counts(guesses, points[some], normals[some], 1.5*allowed)
+        # The best by number of points, and the most complete circles for their size.
+        radii, best = np.array([g.radius or np.inf for g in guesses]), None
+        for k in dict.fromkeys([*np.argsort(-counts)[:tries], *np.argsort(-counts/(radii + 4*spacing))[:tries]]):
+            surface, own = guesses[k], None
+            for loose in (3, 2, 1, 1):  # a rough guess first has to find the rest of its points
+                own = pool[_score(surface, points[pool], normals[pool], loose*allowed)]
+                if len(own) < least or best is not None and loose == 1 and len(own) < 0.7*best[0]:
+                    own = None
+                    break
+                own = own[clusters(points[own], 5*spacing) == 0]
+                sample = own[:: max(1, len(own)//(500 if loose > 1 else 2000))]
+                better = fit(surface.kind, points[sample], normals[sample], max(noise, 1e-3*spacing), 1e-3 if loose > 1 else 1e-6)
+                if better is None or len(own) < least:
+                    break
+                surface = better
+            if own is None or len(own) < least:
+                continue
+            if surface.radius and surface.radius > 3*np.linalg.norm(np.ptp(points[own], axis=0)):
+                continue  # a sliver of something huge measures nothing
+            # A plane explains nearly as much as the huge cylinder next to it.
+            worth = len(own)*(1.1 if surface.kind == "plane" else 1.0 if surface.kind == "cylinder" else 0.95)
+            if best is None or worth > best[0]:
+                best = worth, surface, own
+        if best is None:
+            return None, pool
+        _, surface, own = best
+        around = pool[_score(surface, points[pool], normals[pool], 1.7*allowed, 0.8)]
+        close = cKDTree(points[own]).query(points[around], distance_upper_bound=4*spacing)[0]
+        if surface.axis is not None and all(abs(surface.axis @ a) < 0.999 for a in axes) and len(axes) < 6:
+            axes.append(surface.axis)
+        return (surface, chosen[own]), np.setdiff1d(pool, np.union1d(own, around[np.isfinite(close)]))
+
+    # Without its large faces the rest falls apart into islands, such as single holes.
+    pools = [np.arange(len(points))]
+    while pools and len(found) < most:
+        pool = pools.pop(int(np.argmax([len(p) for p in pools])))
+        for tries in (3, 8, 8):
+            shape, rest = largest(pool, tries)
+            if shape is not None:
+                found.append(shape)
+                if len(rest) > least:
+                    label = clusters(points[rest], 2.5*spacing)
+                    pools += [rest[label == k] for k in np.flatnonzero(np.bincount(label) > least)]
+                break
+    found.sort(key=lambda f: -len(f[1]))
+    return found
+
+
+def _arc(surface, points):
+    """How much of the circle around its axis a cylinder's points cover, in degrees."""
+    u, v = _basis(surface.axis)
+    around = points - surface.point
+    angles = np.sort(np.arctan2(around @ v, around @ u))
+    return 360 - math.degrees(max(np.diff(angles).max(initial=0), angles[0] + math.tau - angles[-1]))
+
+
+def _snapped(axis):
+    """(axis with its largest part positive, name if it is within half a degree of X, Y or Z)."""
+    axis = axis*np.sign(axis[np.argmax(np.abs(axis))])
+    k = int(np.argmax(np.abs(axis)))
+    return axis, "xyz"[k] if abs(axis[k]) > math.cos(math.radians(0.5)) else None
+
+
+def describe_shapes(shapes, points, normals, spacing):
+    """Measurements of find_shapes' result, and the distances between parallel planes."""
+    items, planes, counts = [], [], {}
+    for surface, own in shapes:
+        kind, p = surface.kind, points[own]
+        if kind == "cylinder" and _arc(surface, p) < 20:
+            continue  # too little of the circle to tell its size
+        name = {"plane": "flat", "cylinder": "round", "sphere": "ball"}[kind]
+        counts[name] = counts.get(name, 0) + 1
+        entry = {"name": f"{name}{counts[name]}", "kind": kind}
+        facing = float((_slopes(surface, p)*normals[own]).sum(axis=1).mean())
+        if kind == "plane":
+            way = surface.axis*np.sign(facing or 1)
+            height = float(surface.point @ way)
+            k = int(np.argmax(np.abs(way)))
+            entry |= {"normal": (np.round(way, 4) + 0.0).tolist(), "offset": round(height, 3)}
+            if abs(way[k]) > math.cos(math.radians(0.5)):
+                entry["on"] = f"{'xyz'[k]} = {height*np.sign(way[k]):.2f}"
+            planes.append((entry["name"], way, height, p))
+        else:
+            entry |= {"diameter": round(2*float(surface.radius), 3), "seen_as": "outside" if facing > 0 else "hole"}
+            if kind == "cylinder":
+                axis, along = _snapped(surface.axis)
+                t = (p - surface.point) @ axis
+                low, high = np.percentile(t, [0.5, 99.5])
+                entry |= {"axis": along or (np.round(axis, 4) + 0.0).tolist(), "center": (surface.point + axis*(low + high)/2).round(3).tolist(),
+                          "height": round(float(high - low), 3), "arc_degrees": round(_arc(surface, p))}
+            else:
+                entry["center"] = surface.point.round(3).tolist()
+        entry |= {"off_by": round(float(np.sqrt(np.mean(np.clip(surface.distance(p), -1e9, 1e9)**2))), 4), "points": len(own),
+                  "bounds": [p.min(axis=0).round(2).tolist(), p.max(axis=0).round(2).tolist()]}
+        items.append(entry)
+    gaps = []
+    for i, (first, way, height, p) in enumerate(planes):
+        for second, other, far, q in planes[i + 1:]:
+            if abs(way @ other) > math.cos(math.radians(1)):
+                gap = abs(height - far*np.sign(way @ other))
+                if gap > 3*spacing/4:
+                    # Measured between the planes at the middle of both.
+                    middle = (p.mean(axis=0) + q.mean(axis=0))/2
+                    gap = abs((height - middle @ way) - (far*np.sign(way @ other) - middle @ (other*np.sign(way @ other))))
+                    gaps.append({"between": [first, second], "distance": round(float(gap), 3)})
+    return items, gaps
