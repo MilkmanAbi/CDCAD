@@ -193,6 +193,15 @@ TOOLS = [
          "detail": {"type": ["number", "string"], "description": "Smallest detail to keep, in mm"},
          "keep_position": {"type": "boolean"}, "force": {"type": "boolean", "description": "Replace existing files"},
          "image": {"type": "boolean", "description": "Default true; needs output"}}}},
+    {"name": "cdcad_check", "title": "Check a model against a specification",
+     "description": "Every line of the spec comes back as pass, fail or not measured, with the measured value. The spec is an object: size, volume, "
+                    "pieces, cavities, wall, fits, features, distances, matches (a scan or model file). Or give only against. See cdcad_guide.",
+     "inputSchema": {"type": "object", "required": ["path"], "properties": {
+         "path": {"type": "string", "description": "A mesh file, or a recipe .json"},
+         "spec": {"type": ["object", "string"], "description": "The spec itself, or the path of its .json"},
+         "against": {"type": "string", "description": "A scan or model it should match"}, "within": {"type": ["number", "string"], "description": "Allowed distance, default 0.2 mm"},
+         "percent": {"type": "number"}, "align": {"type": "boolean", "description": "Move the against file onto the model first"},
+         "part": PART, "image": {"type": "boolean", "description": "Also draw the places that failed (default false)"}}}},
     {"name": "cdcad_run", "title": "Run several commands",
      "description": "Run cdcad command lines one after another and get every result in one answer. Stops at the first failure. "
                     "Use it for a sequence you already know, such as modify, diff and inspect.",
@@ -351,6 +360,8 @@ class Server:
             for key in ("keep_position", "force"):
                 argv += ["--" + key.replace("_", "-")] if arguments.get(key) else []
             return self.pictured(argv, bool(arguments.get("output")) and arguments.get("image") is not False)
+        if name == "cdcad_check":
+            return self.check(arguments)
         if name == "cdcad_run":
             return [{"type": "text", "text": json.dumps(report)}
                     for report in self.run_lines(arguments["commands"], bool(arguments.get("keep_going")))]
@@ -358,6 +369,28 @@ class Server:
             result = self.run(list(arguments.get("args", [])), arguments.get("stdin", ""))
             return [{"type": "text", "text": result if isinstance(result, str) else json.dumps(result)}]
         raise KeyError(name)
+
+    def check(self, arguments):
+        argv, folder = ["check", str(arguments["path"])], None
+        spec = arguments.get("spec")
+        if isinstance(spec, dict):  # beside the files it names, which are relative to the server's folder
+            folder = tempfile.TemporaryDirectory()
+            matches = spec.get("matches")
+            if matches is not None:
+                entries = [{"file": m} if isinstance(m, str) else m for m in (matches if isinstance(matches, list) else [matches])]
+                spec = {**spec, "matches": [{**m, "file": os.path.abspath(m["file"])} if isinstance(m, dict) and isinstance(m.get("file"), str) else m for m in entries]}
+            spec, given = os.path.join(folder.name, "spec.json"), spec
+            with open(spec, "w", encoding="utf-8") as f:
+                json.dump(given, f)
+        try:
+            argv += [str(spec)] if spec else []
+            for key in ("against", "within", "percent"):
+                argv += [f"--{key}", str(arguments[key])] if arguments.get(key) is not None else []
+            argv += ["--align"] if arguments.get("align") else []
+            return self.pictured(argv + _part(arguments), bool(arguments.get("image")))
+        finally:
+            if folder:
+                folder.cleanup()
 
     def diff(self, arguments):
         argv = ["diff", str(arguments["before"]), str(arguments["after"]), *_part(arguments)]

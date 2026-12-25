@@ -152,6 +152,32 @@ A channel is a round passage through model points, with bends of radius `bend` a
 
 Under `solid`, `points_to_surface` says how well the solid follows the points, `not_scanned_percent` how much of its surface no point supports, and `not_scanned` where. Those areas are smooth guesses. Edges come out slightly rounded, about as wide as the grid. Something thin that was seen from one side only has no inside, and is refused.
 
+## Check against a specification
+
+`cdcad check part.stl spec.json` compares a mesh, STEP file or recipe with what was asked for. A spec is a JSON object with any of:
+
+| Entry | Meaning |
+|---|---|
+| `units`, `tolerance` | Unit of all numbers (default mm) and the allowance on each side of a plain number (default 0.1 mm) |
+| `size` | `[x, y, z]`, `null` for a side that doesn't matter, or `{"z": 95}` |
+| `volume`, `mass` | A plain number allows 0.1 %. `mass` in grams needs `density` in g/cm³ |
+| `pieces`, `cavities` | Number of separate bodies and of closed hollows |
+| `wall` | `{"min": 1.2}`: thickness measured straight in from 20,000 points of the surface. Sharp wedges run out to nothing; `"allow_percent": 0.5` forgives that share |
+| `fits` | `[220, 220, 250]`, in any axis-aligned orientation |
+| `features` | Holes, hexes, slots, pockets and round bosses: see below |
+| `distances` | `{"between": ["hole1", "hole3"], "is": 48}`: between axes, or parallel faces, by the names of `cdcad features` |
+| `matches` | `{"file": "scan.ply", "within": 0.3, "percent": 95, "align": true, "units": "m"}`: a scan or another model, relative to the spec's folder |
+
+A value is a number, `[lowest, highest]`, `{"min": 1}`, `{"max": 9}` or `{"is": 5, "tolerance": 0.02}`. Unknown entries are refused, so that a typing mistake can't pass as a check.
+
+A feature has a `kind` (default `hole`) and any of `diameter`, `across_flats`, `size`, `corner_radius`, `depth`, `height`, `through`, `axis`, `tolerance` and a `name` for the report. `"count": 4` asks for exactly four that fit the description; without a count there must be at least one. `at` lists positions, each of which needs its own feature: `[x, y, z]` of its centre with `null` for what doesn't matter, or two numbers with an `axis` of x, y or z. Positions count across the axis only, within `position_tolerance`.
+
+Each line of the result is `pass`, `fail` or `not measured`, with the measured value and what was wanted. The command exits with 0 only when every line passes, so something that couldn't be measured never looks like success. `--image` marks the failed places.
+
+`cdcad check part.stl --make spec.json` writes a spec that the model fulfils. Edit it into the requirements of the next version, or keep it to notice unwanted changes.
+
+`cdcad check part.stl --against scan.ply --align --within 0.3` compares without a spec. The scan or model is moved onto the part first; only position and rotation change, never the scale. A part that looks the same from several sides can end up turned. `percent_within` counts, `bias` is positive when the scan lies outside the model, `worst` lists places, and `percent_not_scanned` is the share of the model without scan points near it, which nothing was checked on. Two models are compared both ways, so extra material counts too.
+
 ## Slice into G-code
 
 `cdcad slice part.stl -o part.gcode` drives a slicer that is installed on the computer: OrcaSlicer, Bambu Studio or PrusaSlicer. `--list` shows what it finds; `--slicer` takes a name or the path of the program. Meshes, STEP files and recipes all go in directly.

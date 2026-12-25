@@ -5,6 +5,7 @@ New:
 - `cdcad run`: many commands in one process, one per line, with one line of JSON each. Loaded files and their features are reused, also by `serve` and `mcp`. MCP tool `cdcad_run`.
 - `cdcad slice`: G-code from any model with an installed OrcaSlicer, Bambu Studio or PrusaSlicer, with the settings of a saved project, named presets or a plain printer. The result is read back and refused if it leaves the bed, never heats up or does not match the model.
 - `cdcad gcode`: checks and draws any G-code file: layers, filament, time, temperatures, problems. MCP tools `cdcad_slice` and `cdcad_gcode`.
+- `cdcad check`: a model against a written specification of sizes, walls, holes and their positions, distances, bed size, and a scan or another model, aligned if asked. Every line is pass, fail or not measured. `--make` writes such a spec from a model. MCP tool `cdcad_check`.
 - `cdcad cutout`: takes an object out of a photo with any background, holes included, with its edge at full resolution. With `--sheet` it straightens the picture and leaves shadows out. Finding the object by itself uses a small neural network, downloaded only by `--get-model`. MCP tool `cdcad_cutout`.
 - `cdcad scan`: a point cloud or scanned mesh becomes a closed solid, without the table it stood on, and its flat faces, holes and round bosses are measured. It says which areas were never scanned. MCP tool `cdcad_scan`.
 - A command whose check does not pass exits with code 2 and still prints its report.
