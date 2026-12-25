@@ -204,6 +204,8 @@ cdcad trace scan.png --dpi 300 -o gasket.svg
 
 `trace` follows the outline of whatever stands out from the background and keeps its holes. The real size must come from one of `--sheet`, `--width`, `--height` or `--dpi`. With `--sheet`, lay the flat object on white paper on a darker surface, away from the paper's edge, and photograph it with all four corners in view; the slant is corrected. `--corners` gives the corners by hand. Look at `--preview`: it shows the straightened picture with the outline.
 
+Traced curves are polygons that follow the pixels. For technical parts add `--regular`: every outline and opening that is a circle, a slot or a rectangle, with or without round corners, to within about a pixel becomes exactly that. The report lists them under `regular` with diameter or size, corner radius and centre, which is also a quick way to measure a part from its photo. Everything else stays as traced. The sizes are averages over the whole edge, but they are as good as the photo; round them to what was meant.
+
 A photo sees the top edge of a thick object, which is nearer to the camera, so it traces slightly too large: about thickness / camera distance (a 10 mm part from 500 mm reads 2 % large). Shoot from further away, measure one side, and correct with `--offset`.
 
 ## Take an object out of its photo
@@ -218,7 +220,7 @@ The network only says where the object is. Its edge, and the holes in it, come f
 - `--object X Y` and `--background X Y`: this pixel belongs to the object, or doesn't. Both can be repeated.
 - `--no-holes`: keep the inside closed.
 
-With `--sheet a4` the picture is straightened on the sheet the object lies on, as `trace` does, and the report gives the `dpi` for `cdcad trace cut.png --dpi N`. Shadows on the paper, which `trace --sheet` alone would add to the outline, are left out. Boxes and points are always pixels of the original photo.
+With `--sheet a4` the picture is straightened on the sheet the object lies on, as `trace` does, and the PNG carries its scale: `cdcad trace cut.png -o part.stl` needs no size. Shadows on the paper, which `trace --sheet` alone would add to the outline, are left out. Boxes and points are always pixels of the original photo.
 
 `unclear_edge_percent` is the share of the edge where object and background have the same colour, so that its place is only estimated. The background's colours stay in the PNG, fully transparent; don't share it if they are private.
 
@@ -355,7 +357,7 @@ Run `cdcad describe` for the list and `cdcad describe OP` for one operation's pr
 | `path` | `d` | `width`, `step` (0.5), `fill_rule` (evenodd) |
 | `svg` | `path` | `ids`, `colors`, `outlines` (false), `step` (0.5), `flip_y` (true), `fill_rule` |
 | `dxf` | `path` | `layers`, `tolerance` (0.05) |
-| `trace` | `path`, and one of `sheet`, `width`, `height`, `pixel_size` | `corners`, `threshold` (automatic), `invert` (false), `holes` (true), `largest` (false), `min_area`, `blur` (1), `tolerance`, `center` (true) |
+| `trace` | `path`, and one of `sheet`, `width`, `height`, `pixel_size` | `corners`, `threshold` (automatic), `invert` (false), `holes` (true), `largest` (false), `regular` (false), `min_area`, `blur` (1), `tolerance`, `center` (true) |
 | `union` | `inputs` | — |
 | `difference` | `inputs` | — |
 | `intersection` | `inputs` | — |

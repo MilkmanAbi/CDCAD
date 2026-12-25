@@ -154,10 +154,13 @@ def _background_inside(picture, whole, marks):
     for part in (around, whole == 1):
         counts = np.bincount(cell[part], minlength=32**3).reshape(32, 32, 32).astype(float)
         common.append(ndimage.gaussian_filter(counts/max(counts.sum(), 1), 0.7).ravel())
-    ratio = cv2.boxFilter(((common[0] > 3*common[1] + 1e-6)[cell]).astype(np.float32), -1, (5, 5))
+    paper = (common[0] > 3*common[1] + 1e-6)[cell].astype(np.float32)
+    share = lambda size: cv2.boxFilter(paper, -1, (size, size))
     again = marks.copy()
     again[again == cv2.GC_FGD] = cv2.GC_PR_FGD
-    again[(ratio > 0.5) & (whole == 1)] = cv2.GC_PR_BGD
+    again[(share(5) > 0.5) & (whole == 1)] = cv2.GC_PR_BGD
+    # Whole patches of it are certain; single pixels may be a print or a reflection.
+    again[(share(11) > 0.9) & (whole == 1)] = cv2.GC_BGD
     return again
 
 
@@ -230,10 +233,13 @@ def feather(rgb, mask, reach=None):
 
 def picture_bytes(rgb, alpha, dpi=None):
     """PNG with the background transparent; its colours stay in the file."""
-    from PIL import Image
+    from PIL import Image, PngImagePlugin
+    notes = PngImagePlugin.PngInfo()
+    if dpi:  # exact, and different from the resolution any camera writes; cdcad trace reads it
+        notes.add_text("cdcad:pixel_size", repr(float(25.4/dpi)))
     image = Image.fromarray(np.dstack([rgb, np.round(alpha*255).astype(np.uint8)]))
     buffer = io.BytesIO()
-    image.save(buffer, format="PNG", **({"dpi": (dpi, dpi)} if dpi else {}))
+    image.save(buffer, format="PNG", pnginfo=notes, **({"dpi": (dpi, dpi)} if dpi else {}))
     return buffer.getvalue()
 
 

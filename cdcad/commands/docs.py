@@ -167,7 +167,8 @@ layer, shape id or colour of a DXF or SVG its own height; without --layer it lis
 
 For a photo with any other background, take the object out first: `cdcad cutout photo.jpg -o cut.png --preview check.png`, look at
 check.png, correct it with `--box X0 Y0 X1 Y1`, `--object X Y` or `--background X Y`, then trace cut.png. With `--sheet a4` it also
-removes shadows on the paper and reports the `--dpi` to trace with.
+leaves out shadows on the paper, and the picture carries its scale, so `cdcad trace cut.png -o part.stl` needs no size.
+For technical parts add `--regular`: circles, slots and rounded rectangles come out exact, with their sizes in the report.
 
 ## From a 3D scan
 

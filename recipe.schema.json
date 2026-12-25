@@ -887,6 +887,11 @@
                 "description": "Keep only the largest piece",
                 "default": false
               },
+              "regular": {
+                "type": "boolean",
+                "description": "Make outlines that are circles, slots or (rounded) rectangles to within a pixel exact",
+                "default": false
+              },
               "min_area": {
                 "type": "number",
                 "minimum": 0,

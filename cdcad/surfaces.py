@@ -318,8 +318,11 @@ def find_shapes(points, normals, noise, spacing, most=60):
             surface, own = guesses[k], None
             for loose in (3, 2, 1, 1):  # a rough guess first has to find the rest of its points
                 own = pool[_score(surface, points[pool], normals[pool], loose*allowed)]
-                if len(own) < least or best is not None and loose == 1 and len(own) < 0.7*best[0]:
+                if len(own) < least or best is not None and len(own) < (0.7 if loose == 1 else 0.5)*best[0]:
                     own = None
+                    break
+                if best is not None and loose == 3 and surface.kind == best[1].kind and np.isin(own[::7], best[2]).mean() > 0.8:
+                    own = None  # the same shape again
                     break
                 own = own[clusters(points[own], 5*spacing) == 0]
                 sample = own[:: max(1, len(own)//(500 if loose > 1 else 2000))]

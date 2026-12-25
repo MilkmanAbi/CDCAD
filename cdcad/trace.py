@@ -45,6 +45,17 @@ def read_picture(file):
     return grey, alpha
 
 
+def own_scale(file):
+    """Millimetres per pixel that `cdcad cutout --sheet` wrote into its picture, or None."""
+    from PIL import Image
+    try:
+        with Image.open(file) as picture:
+            scale = float(picture.info.get("cdcad:pixel_size", "nan"))
+    except (OSError, ValueError):
+        return None
+    return scale if 0 < scale < 1000 else None
+
+
 def _shrink(values, limit):
     """(values with the longer side at most ``limit``, original pixels per new pixel as [x, y])."""
     from PIL import Image
@@ -192,11 +203,80 @@ def outlines(values):
     return loops
 
 
+class Regular:
+    """A rounded rectangle; a circle and a slot are the ones without straight sides."""
+
+    def __init__(self, x):
+        self.centre, self.turn = np.array(x[:2]), float(x[2])
+        self.size = np.abs(x[3:5])
+        self.radius = float(np.clip(abs(x[5]), 0, self.size.min()/2))
+
+    def off(self, points):
+        """Signed distance of points from the outline."""
+        c, s = math.cos(self.turn), math.sin(self.turn)
+        x, y = (points - self.centre).T
+        q = np.abs(np.column_stack([c*x + s*y, c*y - s*x])) - self.size/2 + self.radius
+        return np.hypot(*np.maximum(q, 0).T) + np.minimum(q.max(axis=1), 0) - self.radius
+
+    def ring(self):
+        """Corner points, 32 to a quarter turn, which hold the same area as the true arcs."""
+        a = np.linspace(0, math.pi/2, 33)
+        quarter = self.radius*np.column_stack([np.cos(a), np.sin(a)])*math.sqrt(a[1]/math.sin(a[1]))
+        w, h = self.size/2 - self.radius
+        parts = [np.array([[c, -s], [s, c]]) @ quarter.T for c, s in ((1, 0), (0, 1), (-1, 0), (0, -1))]
+        points = np.vstack([p.T + m for p, m in zip(parts, ((w, h), (-w, h), (-w, -h), (w, -h)))])
+        c, s = math.cos(self.turn), math.sin(self.turn)
+        return points @ np.array([[c, s], [-s, c]]) + self.centre
+
+    def report(self, scale, shift):
+        long, short = sorted(self.size*scale, reverse=True)
+        turn = math.degrees(self.turn) + (0 if self.size[0] >= self.size[1] else 90)
+        place = {"center": (self.centre*scale + shift).round(4).tolist()}
+        if long - short < 1e-9:
+            if self.radius > short/scale/2 - 1e-9:
+                return {"shape": "circle", "diameter": round(short, 4), **place}
+        kind = "slot" if self.radius > 0.4999*short/scale else "rectangle"
+        return {"shape": kind, "size": [round(long, 4), round(short, 4)], **({} if kind == "slot" else {"corner_radius": round(self.radius*scale, 4)}),
+                **place, "angle": round((turn + 90) % 180 - 90, 3)}
+
+
+def regular(ring):
+    """The circle, slot or (rounded) rectangle that a ring of pixel positions is, or None. It must
+    fit everywhere to about a pixel."""
+    from scipy.optimize import least_squares
+    from shapely.geometry import Polygon
+    area = Polygon(ring).area
+    if len(ring) < 12 or area < 40:
+        return None
+    around = np.vstack([ring, ring[:1]])
+    long = np.linalg.norm(np.diff(around, axis=0), axis=1)
+    at = np.linspace(0, long.sum(), 400, endpoint=False)
+    points = np.column_stack([np.interp(at, np.r_[0, np.cumsum(long)], around[:, k]) for k in (0, 1)])
+    corners = np.asarray(Polygon(points).minimum_rotated_rectangle.exterior.coords)[:4]
+    side, other = corners[1] - corners[0], corners[2] - corners[1]
+    w, h = np.linalg.norm(side), np.linalg.norm(other)
+    middle, turn = corners.mean(axis=0), math.atan2(side[1], side[0])
+    if area < 0.7*w*h:
+        return None
+    radius = math.sqrt(max(w*h - area, 0)/(4 - math.pi))
+    # The simplest shape that fits: a circle, a slot, then a rectangle with its own corners.
+    d = math.sqrt(4*area/math.pi)
+    ways = [(lambda x: Regular([x[0], x[1], 0, x[2], x[2], x[2]/2]), [*middle, d]),
+            (lambda x: Regular([*x[:5], min(abs(x[3]), abs(x[4]))/2]), [*middle, turn, w, h]),
+            (lambda x: Regular(x), [*middle, turn, w, h, min(radius, 0.49*min(w, h))])]
+    for build, start in ways:
+        fit = build(least_squares(lambda x: build(x).off(points), start, loss="soft_l1", f_scale=0.3, x_scale=np.maximum(np.abs(start), 0.01), max_nfev=60).x)
+        off = np.abs(fit.off(points))
+        if off.max() < 1.2 and np.sqrt((off**2).mean()) < 0.4 and fit.size.min() > 4:
+            return fit
+    return None
+
+
 def trace(file, node):
     """(outline as a shapely geometry in the recipe's units, details for a report and a preview)."""
     from scipy import ndimage
     from shapely import affinity
-    from shapely.geometry import Polygon
+    from shapely.geometry import Point, Polygon
     from shapely.validation import make_valid
     from ._profiles import polygonal, polygons
     given = [key for key in SCALES if key in node]
@@ -245,21 +325,27 @@ def trace(file, node):
     scale = {"sheet": pixel, "pixel_size": node.get("pixel_size"), "width": node.get("width", 0)/extent[0],
              "height": node.get("height", 0)/extent[1]}[given[0]]
     speck = node["min_area"]/scale**2 if "min_area" in node else 2e-4*shapes[0][0]
-    geometry = None
+    geometry, fitted, slack = None, [], node["tolerance"]/scale if "tolerance" in node else 0.35*float(step.max())
     for area, turn, ring in shapes:  # largest first, so a hole comes after its outline
         if area < max(speck, 4):
             break
         if (turn > 0) != outer and not node.get("holes", True):
             continue
-        ring = Polygon(ring)
+        exact = regular(ring/step[0]) if node.get("regular", False) and abs(step[0]/step[1] - 1) < 0.01 else None
+        if exact:
+            exact.centre, exact.size, exact.radius = exact.centre*step[0], exact.size*step[0], exact.radius*step[0]
+            fitted.append((exact, (turn > 0) == outer))
+        ring = Polygon(exact.ring() if exact else ring)
+        ring = ring if exact or not node.get("regular", False) else ring.simplify(slack)
         ring = ring if ring.is_valid else make_valid(ring)
         geometry = ring if geometry is None else geometry.union(ring) if (turn > 0) == outer else geometry.difference(ring)
     if geometry is None:
         raise CADError("Everything found is smaller than min_area")
-    geometry = geometry.simplify(node["tolerance"]/scale if "tolerance" in node else 0.35*float(step.max()))
+    geometry = geometry if node.get("regular", False) else geometry.simplify(slack)
     geometry = polygonal(geometry if geometry.is_valid else make_valid(geometry))
     if node.get("largest", False):
         geometry = max(polygons(geometry), key=lambda p: p.area)
+        fitted = [f for f in fitted if Polygon(geometry.exterior).contains(Point(f[0].centre))]
     details.update(threshold=round(level, 4), object="dark" if dark else "light", flat=values, step=step)
     details["pixel_outline"] = geometry
     if given[0] in ("width", "height"):  # measure what is kept, not the specks that were dropped
@@ -270,6 +356,9 @@ def trace(file, node):
         x0, y0, x1, y1 = geometry.bounds
         geometry = affinity.translate(geometry, -(x0+x1)/2, -(y0+y1)/2)
     details["pixel_size"] = scale
+    if node.get("regular", False):
+        shift = np.array([-(x0+x1)/2, -(y0+y1)/2]) if node.get("center", True) else np.zeros(2)
+        details["regular"] = [{**s.report(scale, shift), "is": "outline" if solid else "opening"} for s, solid in fitted]
     return geometry, details
 
 

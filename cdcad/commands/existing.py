@@ -114,7 +114,8 @@ def register(s):
 
     t = s.add_parser("trace", help="Trace a picture into a true-size outline: SVG, recipe or solid",
                      description="Outline of a logo, a scan, or a flat object photographed on a sheet of paper. The real size "
-                                 "comes from exactly one of --sheet, --width, --height or --dpi.")
+                                 "comes from exactly one of --sheet, --width, --height or --dpi; a picture from cdcad "
+                                 "cutout --sheet brings its own.")
     t.set_defaults(handler=trace)
     t.add_argument("input", help="PNG, JPEG or other picture")
     t.add_argument("-o", "--output", required=True, help="outline.svg, recipe.json, or a model such as part.stl")
@@ -130,6 +131,8 @@ def register(s):
     t.add_argument("--invert", action="store_true", help="Trace the background's side instead")
     t.add_argument("--largest", action="store_true", help="Keep only the largest piece")
     t.add_argument("--no-holes", action="store_true", help="Fill the holes")
+    t.add_argument("--regular", action="store_true",
+                   help="Make outlines that are circles, slots or (rounded) rectangles to within a pixel exact, and report their sizes")
     t.add_argument("--preview", help="Also write a PNG of the picture with the outline on it")
     t.add_argument("--force", action="store_true", help="Replace existing files")
 
@@ -533,12 +536,16 @@ def trace(args):
         if not args.dpi > 0:
             raise CADError("--dpi must be positive")
         node["pixel_size"] = 25.4/args.dpi
+    if args.sheet is None and args.width is None and args.height is None and args.dpi is None:
+        from ..trace import own_scale
+        if own_scale(source):
+            node["pixel_size"] = own_scale(source)
     if args.corners:
         node["corners"] = [args.corners[i:i+2] for i in range(0, 8, 2)]
     for key in ("width", "height", "threshold", "min_area"):
         if getattr(args, key) is not None:
             node[key] = getattr(args, key)
-    node.update({key: True for key in ("invert", "largest") if getattr(args, key)})
+    node.update({key: True for key in ("invert", "largest", "regular") if getattr(args, key)})
     if args.no_holes:
         node["holes"] = False
     profiles, last = {"outline": node}, "outline"
@@ -557,6 +564,8 @@ def trace(args):
               "area": shape.area, "pieces": len(polygons(shape)), "holes": sum(len(p.interiors) for p in polygons(shape)),
               "points": sum(len(r.coords) - 1 for p in polygons(shape) for r in [p.exterior, *p.interiors]),
               "object": details["object"], "threshold": details["threshold"], "pixel_size": details["pixel_size"]}
+    if "regular" in details:
+        result["regular"] = details["regular"]
     if "corners" in details:
         result["corners"] = details["corners"]
     suffix = output.suffix.lower()

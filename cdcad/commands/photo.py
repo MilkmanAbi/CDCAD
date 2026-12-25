@@ -13,7 +13,7 @@ Look at --preview before you use the result: it shows what was kept and where th
   cdcad cutout photo.jpg -o cut.png --box 210 80 900 760           the object inside this box; works without the model too
   cdcad cutout photo.jpg -o cut.png --object 400 300 --background 420 700       put right what it got wrong
   cdcad cutout photo.jpg -o cut.png --sheet a4                     straightened, with the real scale of the sheet it lies on
-Then cdcad trace cut.png --width 80 -o part.stl, or --dpi with the value the report gives after --sheet.
+Then cdcad trace cut.png --width 80 -o part.stl; after --sheet the picture knows its own scale and needs no --width.
 cdcad cutout --get-model small downloads the 4.6 MB network once (large: 179 MB). That is the only thing it downloads."""
 
 
@@ -118,7 +118,7 @@ def cutout(args):
     dpi = 25.4/pixel if pixel else None
     atomic_bytes(output, cut.picture_bytes(rgb, alpha, dpi))
     result |= {"path": str(output), "model": model, "object": [int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1],
-               "covers_percent": round(100*float(solid.mean()), 1), "pieces": int(ndimage.label(solid)[1]), "holes": int(ndimage.label(np.pad(~solid, 1, constant_values=True))[1]) - 1, "unclear_edge_percent": round(100*weak, 1)}
+               "covers_percent": round(100*float(solid.mean()), 1), "pieces": int(ndimage.label(solid)[1]), "holes": int(ndimage.label(np.pad(~solid, 1, constant_values=True), np.ones((3, 3)))[1]) - 1, "unclear_edge_percent": round(100*weak, 1)}
     if pixel:
         result |= {"dpi": round(dpi, 4), "size_mm": [round((int(np.ptp(xs)) + 1)*pixel, 2), round((int(np.ptp(ys)) + 1)*pixel, 2)]}
     notes = []
@@ -135,5 +135,5 @@ def cutout(args):
     if shown:
         atomic_bytes(shown, cut.preview_bytes(rgb, alpha))
         result["preview"] = str(shown)
-    result["next"] = f"cdcad trace {output.name} " + (f"--dpi {dpi:.4f}" if dpi else "--width MM") + " -o part.stl"
+    result["next"] = f"cdcad trace {output.name} " + ("" if dpi else "--width MM ") + "--regular -o part.stl"
     return result
