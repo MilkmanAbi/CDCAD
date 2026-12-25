@@ -67,3 +67,18 @@ def test_malformed_messages_do_not_stop_the_server():
     assert replies[1]["error"]["code"] == -32602
     assert replies[2]["result"]["isError"] and "out_dir" in replies[2]["result"]["content"][0]["text"]
     assert replies[3]["result"] == {}
+
+
+def test_editing_tools(tmp_path):
+    drawing = tmp_path/"d.svg"
+    drawing.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="30mm" viewBox="0 0 40 30"><rect id="a" width="40" height="30"/></svg>')
+    part, edited, shell = (str(tmp_path/name) for name in ("part.stl", "edited.stl", "shell.stl"))
+    replies = session(call(1, "cdcad_layers", {"path": str(drawing), "layers": {"a": "10"}, "output": part}),
+                      call(2, "cdcad_modify", {"path": part, "output": edited, "edits": [
+                          {"add": "shape", "text": "A", "letter": 6, "on": "top", "at": "center", "depth": 1},
+                          {"add": "channel", "path": [[0, -15, 5], [40, -15, 5]], "diameter": 3}]}),
+                      call(3, "cdcad_hollow", {"path": part, "output": shell, "wall": 2, "open": ["top"]}),
+                      call(4, "cdcad_inside", {"path": shell, "thinner_than": 1}))
+    results = [json.loads(r["result"]["content"][0]["text"]) for r in (replies[k] for k in (1, 2, 3, 4))]
+    assert all(r["ok"] for r in results), results
+    assert results[1]["changes"]["volume"]["removed"] > 280 and abs(results[3]["walls"]["thinnest"] - 2) < 0.02

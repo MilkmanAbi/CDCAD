@@ -24,6 +24,8 @@ adding something new (on=FACE as cdcad features names it; at=LEFT,BOTTOM as cdca
   add like=hole3 on=top at=30,20                         a copy of hole3
   add slot on=top at=center size=30,8 through            add pocket ... size=30,20 radius=3 depth=4
   add boss on=back at=20,24 diameter=16 height=6 hole=6 hole_depth=8        or size=20,10 radius=2
+  add channel path=0,5,10;30,5,10;30,5,40 diameter=4 bend=6   a round passage inside the part, through model points;
+                                                         an end on the surface opens, an end inside stays closed
   add shape on=top at=center text="REV B" letter=6 depth=0.5       height=0.5 raises it instead
   add shape on=top at=center file=logo.svg width=30 height=1       also .dxf, with layers=NAME
 rotate=30 turns it. A feature that would hang over the edge is refused unless you add: overhang
@@ -65,6 +67,26 @@ def register(s):
                    help="Fail, writing nothing, when anything outside this box changed")
     _subject_options(m)
     add_output(m)
+
+    h = s.add_parser("hollow", help="Take out the inside of a model, leaving walls of an even thickness and, if you like, a lattice")
+    h.set_defaults(handler=hollow)
+    h.add_argument("input", help="Mesh file, STEP file or recipe .json (- for stdin)")
+    h.add_argument("-o", "--output", required=True, help="File to write (.stl, .3mf, ...)")
+    h.add_argument("--wall", type=length, required=True, help="Wall thickness")
+    h.add_argument("--open", action="append", metavar="FACE", help="Leave this flat face open (a name from cdcad features, such as top); repeatable")
+    h.add_argument("--fill", choices=["gyroid"], help="Leave this lattice inside; needs --cell and --thickness")
+    h.add_argument("--cell", type=length, help="Size of one repeat of the lattice")
+    h.add_argument("--thickness", type=length, help="Thickness of the lattice's walls")
+    h.add_argument("--resolution", type=length, help="Grid step (default: a third of the thinnest wall)")
+    _subject_options(h)
+    h.add_argument("--force", action="store_true", help="Replace an existing output")
+    h.add_argument("--allow-open", action="store_true", help="Permit export without positive-volume validation")
+
+    n = s.add_parser("inside", help="Look inside a solid: closed cavities, and how thin its walls get")
+    n.set_defaults(handler=inside)
+    n.add_argument("input", help="Mesh file, STEP file or recipe .json (- for stdin)")
+    n.add_argument("--thinner-than", type=length, metavar="SIZE", help="Also list where walls are thinner than this")
+    _subject_options(n)
 
     d = s.add_parser("diff", help="Compare two models: volume added and removed, where, and which features changed",
                      description="Both inputs may be mesh files or recipes; they are compared where they stand.")
@@ -152,8 +174,8 @@ def _join_sizes(parts):
 
 
 # What the values of an edit are. Only lengths follow --units.
-LENGTHS = {"diameter", "depth", "height", "offset", "radius", "countersink", "hole", "hole_depth", "circle", "letter", "width"}
-LENGTH_LISTS = {"move": (3,), "to": (3,), "near": (3,), "at": (2, 3), "size": (2,), "counterbore": (2,), "step": (2,)}
+LENGTHS = {"diameter", "depth", "height", "offset", "radius", "countersink", "hole", "hole_depth", "circle", "letter", "width", "bend"}
+LENGTH_LISTS = {"move": (3,), "to": (3,), "near": (3,), "at": (2, 3), "path": (3,), "size": (2,), "counterbore": (2,), "step": (2,)}
 NUMBERS = {"start": 1, "rotate": 1, "angle": 1, "count": 1, "grid": 2, "direction": 3}
 WORDS_ONLY = {"on", "like", "profile", "text", "file", "layers", "ids"}
 
@@ -203,7 +225,7 @@ def _short_value(text, key, value, unit):
             wanted = " or ".join({1: "a number", 2: "two numbers A,B", 3: "X,Y,Z"}[c] for c in counts)
             raise CADError(f"--edit {text!r}: {key}={piece} should be {wanted}")
         return values[0] if counts == (1,) else values
-    if key == "at" and ";" in value:
+    if key in ("at", "path") and (";" in value or key == "path"):
         return [one(piece) for piece in value.split(";") if piece]
     return one(value)
 
@@ -291,11 +313,53 @@ def _drawings(edits):
     return result, shapes
 
 
-def modify(args):
+def _subject(args, advice):
+    """(the file's parts or None, the solid to change, its label, notes)."""
+    from ..mesh import load_model
+    model = None
+    if args.input != "-" and Path(args.input).suffix.lower() != ".json" and not args.set and not args.solid:
+        model = load_model(Path(args.input))
+        before = model.mesh if args.part is None else model.part(args.part)
+        label = Path(args.input).name + ("" if args.part is None else f": {args.part}")
+    else:
+        before, label = load_subject(args.input, args.solid, args.set, args.base_dir, args.part)
+    notes = [f"{note}; not in the new file either" for note in model.notes] if model else list(before.notes)
+    if model and len(model.parts) > 1 and args.part is None:
+        notes.append(f"{len(model.parts)} parts became one object; to edit one and keep them all, use --part NAME " + advice)
+    return model, before, label, notes
+
+
+def _write_changed(args, path, model, before, after, label, notes, changes=None):
+    """Write the changed solid, with the file's other parts, and report what changed: ``changes``, or a comparison."""
     import trimesh
-    from .. import features as work
     from ..diff import Comparison
-    from ..mesh import export_bytes, load_model, mesh_report
+    from ..mesh import export_bytes, mesh_report
+    comparison = None if changes else Comparison(before, after)
+    if comparison and args.within:
+        comparison.require_within(millimetres(args.within, args.units))
+    parts, whole, carried = None, after, []
+    if args.part is not None:  # the other parts go along unchanged
+        parts = [(name, after if name == args.part else mesh) for name, mesh in model.parts]
+        whole = trimesh.util.concatenate([mesh for _, mesh in parts])
+        carried = [name for name, mesh in parts if name != args.part and not mesh.is_volume]
+        if carried and path.suffix.lower() == ".3mf":
+            notes.append(f"kept as they were, but not solid: {', '.join(carried[:8])}{' ...' if len(carried) > 8 else ''}")
+    data = export_bytes(whole, path, args.allow_open, parts=parts, carried=carried)
+    atomic_bytes(path, data)
+    if comparison:
+        changes = comparison.report()
+        changes = {k: changes[k] for k in ("identical", "volume", "changed_bounds", "region_count", "features")}
+    result = {"ok": True, "path": str(path), "units": "mm", "subject": label, **mesh_report(after),
+              **({"part": args.part} if args.part is not None else {}),
+              "changes": changes}
+    result = convert(result, args.units)
+    if notes:
+        result["notes"] = notes
+    return result
+
+
+def modify(args):
+    from .. import features as work
     from ..recipe import resolve_recipe
     if not args.edit and not args.stretch:
         raise CADError("Nothing to do: give --edit or --stretch", hint="cdcad features lists what can be edited")
@@ -315,42 +379,64 @@ def modify(args):
         last = "stretched"
     # The recipe schema checks the edits, so the command and the operation accept the same things.
     checked = resolve_recipe({"version": 1, "solids": solids, "exports": [{"solid": last, "path": "part.stl"}]})["solids"]
-    model = None
-    if args.input != "-" and Path(args.input).suffix.lower() != ".json" and not args.set and not args.solid:
-        model = load_model(Path(args.input))
-        before = model.mesh if args.part is None else model.part(args.part)
-        label = Path(args.input).name + ("" if args.part is None else f": {args.part}")
-    else:
-        before, label = load_subject(args.input, args.solid, args.set, args.base_dir, args.part)
-    notes, after = [f"{note}; not in the new file either" for note in model.notes] if model else list(before.notes), before
-    if model and len(model.parts) > 1 and args.part is None:
-        notes.append(f"{len(model.parts)} parts became one object; to edit one and keep them all, use --part NAME "
-                     "with the feature names that cdcad features --part NAME gives")
+    model, before, label, notes = _subject(args, "with the feature names that cdcad features --part NAME gives")
+    after = before
     if args.edit:
         after = work.modify(after, checked["edited"]["edits"], notes, shapes)
     if args.stretch:
         node = checked["stretched"]
         after = work.stretch(after, node["axis"], node["at"], node["by"])
-    comparison = Comparison(before, after)
-    if args.within:
-        comparison.require_within(millimetres(args.within, args.units))
-    parts, whole, carried = None, after, []
-    if args.part is not None:  # the other parts go along unchanged
-        parts = [(name, after if name == args.part else mesh) for name, mesh in model.parts]
-        whole = trimesh.util.concatenate([mesh for _, mesh in parts])
-        carried = [name for name, mesh in parts if name != args.part and not mesh.is_volume]
-        if carried and path.suffix.lower() == ".3mf":
-            notes.append(f"kept as they were, but not solid: {', '.join(carried[:8])}{' ...' if len(carried) > 8 else ''}")
-    data = export_bytes(whole, path, args.allow_open, parts=parts, carried=carried)
-    atomic_bytes(path, data)
-    changes = comparison.report()
-    result = {"ok": True, "path": str(path), "units": "mm", "subject": label, **mesh_report(after),
-              **({"part": args.part} if args.part is not None else {}),
-              "changes": {k: changes[k] for k in ("identical", "volume", "changed_bounds", "region_count", "features")}}
-    result = convert(result, args.units)
-    if notes:
-        result["notes"] = notes
-    return result
+    return _write_changed(args, path, model, before, after, label, notes)
+
+
+def hollow(args):
+    from ..recipe import resolve_recipe
+    path = _target(args.output, args.force)
+    size = lambda value: float(millimetres(value, args.units))
+    node = {"op": "hollow", "input": "source", "wall": size(args.wall)}
+    if args.open:
+        node["open"] = [name for names in args.open for name in names.split(",") if name]
+    if args.fill:
+        if args.cell is None or args.thickness is None:
+            raise CADError("--fill needs --cell and --thickness", hint="for example --fill gyroid --cell 10 --thickness 1")
+        node["fill"] = {"pattern": args.fill, "cell": size(args.cell), "thickness": size(args.thickness)}
+    elif args.cell is not None or args.thickness is not None:
+        raise CADError("--cell and --thickness describe the lattice of --fill")
+    if args.resolution is not None:
+        node["resolution"] = size(args.resolution)
+    node = resolve_recipe({"version": 1, "solids": {"source": {"op": "box", "size": [1, 1, 1]}, "part": node},
+                           "exports": [{"solid": "part", "path": "part.stl"}]})["solids"]["part"]
+    from ..inner import hollow as work
+    model, before, label, notes = _subject(args, "and the face names that cdcad features --part NAME gives")
+    after = work(before, node["wall"], node.get("open", ()), node.get("fill"), node.get("resolution"), notes=notes)
+    volume = {"before": float(before.volume), "after": float(after.volume), "removed": float(before.volume - after.volume)}
+    return _write_changed(args, path, model, before, after, label, notes, {"volume": volume})
+
+
+def inside(args):
+    """What cannot be seen from outside: closed cavities and wall thickness."""
+    import numpy as np
+    from ..inner import cavities, thickness
+    mesh, label = load_subject(args.input, args.solid, args.set, args.base_dir, args.part)
+    if not mesh.is_volume:
+        raise CADError("Only a closed solid has an inside", hint="cdcad inspect shows what is wrong with it")
+    found = cavities(mesh)
+    points, wall = thickness(mesh)
+    rounded = lambda values: [round(float(v), 4) + 0.0 for v in values]
+    least = int(np.argmin(wall))
+    result = {"ok": True, "units": "mm", "subject": label, "cavities": found, "cavity_volume": round(sum(c["volume"] for c in found), 4),
+              "walls": {"measured_at": len(wall), "thinnest": round(float(wall[least]), 4), "at": rounded(points[least]),
+                        "median": round(float(np.median(wall)), 4)}}
+    if args.thinner_than is not None:
+        limit = float(millimetres(args.thinner_than, args.units))
+        thin = np.flatnonzero(wall < limit)
+        places = []
+        for k in thin[np.argsort(wall[thin])]:  # the thinnest of each neighbourhood
+            if all(np.linalg.norm(points[k] - points[j]) > 0.1*mesh.scale for j in places):
+                places.append(k)
+        result["walls"]["thinner"] = {"limit": limit, "percent": round(100*len(thin)/len(wall), 1),
+                                      "places": [{"thickness": round(float(wall[k]), 4), "at": rounded(points[k])} for k in places[:12]]}
+    return with_notes(convert(result, args.units), mesh)
 
 
 def diff(args):

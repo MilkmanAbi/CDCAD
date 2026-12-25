@@ -97,4 +97,11 @@ def extrude(args):
     raw = {"version": 1, "units": args.units, "profiles": {"outline": profile},
            "solids": {"part": {"op": "extrude", "profile": "outline", "height": args.height, "z": args.z}},
            "exports": [{"solid": "part", "path": str(Path(args.output).resolve()), "allow_open": args.allow_open}]}
-    return build(resolve_recipe(raw), Path.cwd(), force=args.force)
+    result = build(resolve_recipe(raw), Path.cwd(), force=args.force)
+    if profile["op"] == "dxf":
+        from .._profiles import dxf_info
+        declared = dxf_info(args.input)[0]
+        if declared and declared != args.units:
+            result["notes"] = [*result.get("notes", []), f"the drawing says its numbers are in {declared}, but they were read as "
+                               f"{args.units}; --units {declared} takes them as the drawing says"]
+    return result

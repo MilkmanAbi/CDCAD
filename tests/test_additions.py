@@ -166,3 +166,23 @@ def test_command_line_mistakes(tmp_path, capsys):
         code, result = run(capsys, "modify", source, "-o", tmp_path/"o.stl", "--edit", text)
         assert code and words in result["error"], result
     assert not (tmp_path/"o.stl").exists()
+
+
+def test_a_profile_in_an_edit_survives_projects_and_the_builder(tmp_path, capsys):
+    from cdcad.builder import Recipe
+    recipe = Recipe()
+    mark = recipe.rectangle([10, 5])
+    base = recipe.box([40, 30, 10])
+    part = recipe.modify(base, [{"add": "shape", "profile": mark, "on": "top", "at": "center", "height": 2}])
+    recipe.export(part, "part.stl")
+    recipe.save(tmp_path/"part.json")
+    assert run(capsys, "build", tmp_path/"part.json")[1]["exports"][0]["volume"] == pytest.approx(12100)
+    mark.rename("mark")
+    assert recipe.data["solids"][part.name]["edits"][0]["profile"] == "mark"
+
+    from cdcad.project_model import compile_project
+    document = {k: v for k, v in recipe.data.items() if v}
+    manifest = {"project_version": 1, "assemblies": {}, "name": "p", "units": "mm", "layers": {"l": {}}, "segments": {"a": {"path": "segments/part.json", "solid": part.name, "layer": "l"}}}
+    compiled = compile_project(tmp_path, {"project": manifest, "segments": {"a": document}})
+    compiled = compiled[0] if isinstance(compiled, tuple) else compiled
+    assert compiled["solids"][f"a::{part.name}"]["edits"][0]["profile"] == "a::mark"

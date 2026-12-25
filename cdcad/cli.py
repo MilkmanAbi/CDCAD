@@ -6,7 +6,7 @@ import re
 import sys
 
 from ._common import CADError, EXPORT_FORMATS, UNITS, VERSION, dependency_versions, error_report
-from .commands import docs, existing, mesh, model, project, recipe, units, view
+from .commands import docs, drawing, existing, mesh, model, project, recipe, units, view
 from .schema import PROFILE_OPS, SOLID_OPS
 
 
@@ -31,6 +31,7 @@ def parser():
     model.register(commands)
     recipe.register(commands)
     mesh.register(commands)
+    drawing.register(commands)
     existing.register(commands)
     view.register(commands)
     units.register(commands)

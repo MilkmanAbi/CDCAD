@@ -151,6 +151,9 @@ class Node:
                     for section in node.get("sections", []):
                         if section.get("profile") == old:
                             section["profile"] = name
+                    for edit in node.get("edits", []):
+                        if edit.get("profile") == old:
+                            edit["profile"] = name
         if self.kind == "solids":
             for item in data["exports"] + data.get("checks", []):
                 if item["solid"] == old:

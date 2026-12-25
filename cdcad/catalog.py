@@ -68,7 +68,9 @@ FEATURE_EDIT = {"type": "object", "additionalProperties": False, "minProperties"
     "to": {**vector(3), "description": "Move the axis to pass through this point"},
     "remove": {"type": "boolean", "description": "Fill a hole, or take a boss off"},
     "offset": {**NUM, "description": "For a face: push it out (positive) or in (negative), straight along its normal"},
-    "add": {"enum": ["hole", "hex", "slot", "pocket", "boss", "shape"], "description": "Something new, instead of feature, where or near"},
+    "add": {"enum": ["hole", "hex", "slot", "pocket", "boss", "shape", "channel"], "description": "Something new, instead of feature, where or near"},
+    "path": {**array(V3, 2), "description": "Model points a new channel runs through; an end on or outside the surface opens there, an end inside stays closed"},
+    "bend": {**NONNEG, "description": "Radius of a channel's bends, at its centre line (default: its diameter; 0 for sharp corners)"},
     "like": {**REF, "description": "Add a copy of this hole or boss: same size and depth"},
     "on": {**REF, "description": "Face the new feature goes on, from cdcad features: top, face3"},
     "at": {"oneOf": [{"const": "center"}, V2, V3, array(V2), array(V3)],
@@ -205,7 +207,9 @@ op("profiles", "path", "Region from SVG path data. Closed subpaths are filled; g
 op("profiles", "svg", "Filled shapes from an SVG file, in true size (96 px per inch). Y is flipped so the drawing "
    "reads the right way up. Open filled paths are closed, as SVG viewers do; strokes and text are not imported.",
    {"path": (STR, "SVG file, relative to the recipe")},
-   {"ids": (array(LITERAL), "Only these shape ids", None), "step": (POS, "Curve sample spacing in SVG px", 0.5),
+   {"ids": (array(LITERAL), "Only these shapes: ids of shapes or groups, or Inkscape layer names", None),
+    "colors": (array(LITERAL), "Only shapes with these fill colours, e.g. #ff0000", None),
+    "outlines": (BOOL, "Also use closed shapes drawn as a line without a fill", False), "step": (POS, "Curve sample spacing in SVG px", 0.5),
     "flip_y": (BOOL, "Flip Y for right-handed CAD coordinates", True),
     "fill_rule": (FILL_RULE, "Override each shape's fill-rule", None)},
    ex({"p": {"op": "svg", "path": "examples/outline.svg", "ids": ["plate"]}}, {"part": {"op": "extrude", "profile": "p", "height": 3}}),
@@ -452,6 +456,19 @@ op("solids", "stretch", "Make a solid longer (or shorter) at one plane without s
               "part": {"op": "stretch", "input": "old", "axis": "x", "at": 0, "by": 15}}),
    notes="Pick a plane that misses the holes: whatever it cuts through is drawn out. Shortening needs the same cross-section "
          "at both ends of the piece that goes.", group="edit existing")
+op("solids", "hollow", "Take out the inside of any solid, also an imported STL, and leave walls of an even thickness. Faces named in "
+   "`open` get no wall; `fill` leaves a gyroid lattice inside.",
+   {"input": (REF, "Solid name"), "wall": (POS, "Wall thickness")},
+   {"open": (array(REF), "Flat faces to leave open, by the names cdcad features gives: top, face3", None),
+    "fill": ({"type": "object", "required": ["pattern", "cell", "thickness"], "additionalProperties": False, "properties": {
+        "pattern": {"enum": ["gyroid"]}, "cell": {**POS, "description": "Size of one repeat of the lattice"},
+        "thickness": {**POS, "description": "Thickness of its walls"}}}, "Lattice to leave inside: {pattern, cell, thickness}", None),
+    "resolution": (POS, "Grid step the inside is computed on (default: a third of the thinnest wall)", None),
+    "result": ({"enum": ["shell", "core"]}, "core returns the space inside instead, to fill or shape it yourself", "shell")},
+   ex(solids={"block": {"op": "box", "size": [40, 30, 20]}, "part": {"op": "hollow", "input": "block", "wall": 2, "open": ["top"]}}),
+   notes="The walls keep their thickness to within a few percent on any shape, and flat walls are exact. Holes that reach an open face keep a wall "
+         "around them. A closed cavity traps resin or powder: open a face, or add a hole or channel with modify. For your own lattice, "
+         "intersect result core with an implicit solid and union it with the shell.", group="edit existing")
 op("solids", "fillet", "Round the edges of any solid with a ball of `radius`: convex edges lose material, concave "
    "edges (where two parts meet) gain a smooth fillet, which blends a union into one organic piece.",
    {"input": (REF, "Solid name"), "radius": (POS, "Fillet radius")},

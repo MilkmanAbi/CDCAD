@@ -44,12 +44,17 @@ def register(s):
     sp.add_argument("--out-dir", required=True)
     sp.add_argument("--force", action="store_true")
     sp.add_argument("--allow-open", action="store_true")
-    sec = s.add_parser("section", help="Export a horizontal cross section as SVG (coordinates assumed mm)")
+    sec = s.add_parser("section", help="Cut a model at a plane: measure every outline and opening there, and save it as SVG",
+                         description="Measures the cut face: its area, each piece of material and each opening in it. x cuts are seen from the "
+                                     "right (across Y, up Z), y cuts from the front (across X, up Z), z cuts from the top (across X, up Y).")
     sec.set_defaults(handler=section_mesh)
     sec.add_argument("input")
-    sec.add_argument("--z", required=True, type=length)
+    where = sec.add_mutually_exclusive_group(required=True)
+    for axis in "xyz":
+        where.add_argument(f"--{axis}", type=length, metavar="AT", help=f"Cut at this {axis.upper()} position")
+    sec.add_argument("--part", help="Only this part of a 3MF or STEP file with several")
     add_report_units(sec)
-    sec.add_argument("--output", "-o", required=True)
+    sec.add_argument("--output", "-o", help="SVG file to write (optional)")
     sec.add_argument("--force", action="store_true")
 
 
@@ -222,17 +227,37 @@ def svg_bytes(geom):
 
 
 def section_mesh(args):
-    from .._profiles import loops_fill
-    from ..mesh import load_mesh
+    import numpy as np
+    from shapely.geometry import Polygon
+    from .._profiles import loops_fill, polygons
+    from .view import load_subject
 
-    if Path(args.output).exists() and not args.force:
+    if args.output and Path(args.output).exists() and not args.force:
         raise CADError("Section output exists; use --force")
-    z = millimetres(args.z, args.units)
-    mesh = load_mesh(Path(args.input))
-    section = mesh.section(plane_origin=[0, 0, z], plane_normal=[0, 0, 1])
+    axis = next(k for k in "xyz" if getattr(args, k) is not None)
+    index = "xyz".index(axis)
+    at = float(millimetres(getattr(args, axis), args.units))
+    mesh, _ = load_subject(args.input, part=args.part)
+    across, up = [(1, 2), (0, 2), (0, 1)][index]
+    section = mesh.section(plane_origin=np.eye(3)[index]*at, plane_normal=np.eye(3)[index])
     if section is None:
-        raise CADError("Plane does not intersect mesh")
-    xy_loops = [loop[:, :2] for loop in section.discrete]
-    geom = loops_fill(xy_loops)
-    atomic_bytes(args.output, svg_bytes(geom))
-    return with_left_out(convert({"ok": True, "units": "mm", "path": str(Path(args.output).resolve()), "z": z, "area": geom.area}, args.units), mesh.notes)
+        lo, hi = mesh.bounds[:, index]
+        raise CADError("Plane does not intersect mesh", hint=f"the model spans {axis} from {lo:.6g} to {hi:.6g} mm")
+    geom = loops_fill([loop[:, [across, up]] for loop in section.discrete])
+
+    def measured(ring):
+        outline = Polygon(ring)
+        x0, y0, x1, y1 = outline.bounds
+        item = {"size": [round(x1 - x0, 4), round(y1 - y0, 4)], "center": [round((x0 + x1)/2, 4) + 0.0, round((y0 + y1)/2, 4) + 0.0], "area": round(outline.area, 4)}
+        corners = np.asarray(ring.coords)[:-1]
+        reach = np.linalg.norm(corners - [(x0 + x1)/2, (y0 + y1)/2], axis=1)
+        if len(corners) >= 12 and np.ptp(reach) < 0.01*reach.max():
+            item["diameter"] = round(2*float(reach.max()), 4)
+        return item
+    pieces = sorted(polygons(geom), key=lambda p: -p.area)
+    listed = [{**measured(p.exterior), "area": round(p.area, 4), "openings": [measured(r) for r in sorted(p.interiors, key=lambda r: -Polygon(r).area)[:60]]} for p in pieces[:60]]
+    result = {"ok": True, "units": "mm", "axis": axis, axis: at, "area": geom.area, "across": "xyz"[across], "up": "xyz"[up], "pieces": listed}
+    if args.output:
+        atomic_bytes(args.output, svg_bytes(geom))
+        result["path"] = str(Path(args.output).resolve())
+    return with_left_out(convert(result, args.units), mesh.notes)

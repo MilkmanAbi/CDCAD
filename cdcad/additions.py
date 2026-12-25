@@ -11,6 +11,7 @@ import numpy as np
 
 from ._common import CADError
 from .features import Face, _basis, _numbers
+from .inner import pieces
 
 SEGMENTS = 96
 # What each kind takes besides the placement: (required, optional).
@@ -21,6 +22,7 @@ KINDS = {
     "pocket": (("size",), ("depth", "through", "radius")),
     "boss": (("height",), ("diameter", "size", "radius", "hole", "hole_depth")),
     "shape": (("profile",), ("depth", "through", "height")),
+    "channel": (("diameter", "path"), ("bend",)),
 }
 PLACING = ("add", "like", "on", "at", "circle", "count", "start", "grid", "step", "rotate", "overhang", "note")
 
@@ -70,6 +72,12 @@ class Adder:
     def add(self, edit, notes):
         edit = self.complete(edit)
         kind = edit["add"]
+        if kind == "channel":
+            from .inner import channel
+            if set(edit) & {"on", "at", "circle", "count", "grid", "step", "start", "rotate"}:
+                raise CADError("A channel is placed by its path alone", hint="path=X,Y,Z;X,Y,Z;... in model coordinates")
+            self.subtract(edit, [channel(self.editor.body, edit, self.fine, notes)], notes)
+            return
         if edit.get("direction") is not None:
             for point in self.model_points(edit):
                 self.drill(edit, point, notes)
@@ -120,7 +128,7 @@ class Adder:
             raise CADError(f"A new {kind} needs {', '.join(missing)}", hint=f"a new {kind} takes {takes}")
         if kind == "boss" and ("diameter" in edit) == ("size" in edit):
             raise CADError("A new boss needs either diameter or size")
-        if kind != "boss":
+        if kind not in ("boss", "channel"):
             ends = [key for key in ("depth", "through", "height") if edit.get(key)]
             if len(ends) != 1:
                 raise CADError(f"A new {kind} needs exactly one of depth{', height' if kind == 'shape' else ''} or through",
@@ -329,7 +337,7 @@ class Adder:
             whole = tools[0].volume()*edit["depth"]/(edit["depth"] + 10*self.fine)
             if (body ^ tools[0]).volume() < 0.999*whole and not edit.get("overhang"):
                 notes.append(f"the new {edit['add']} runs into an opening that was already there")
-        if len(after.decompose()) > len(body.decompose()):
+        if pieces(after) > pieces(body):
             notes.append(f"the new {edit['add']} cuts the part into separate pieces")
         self.editor.body = after
 

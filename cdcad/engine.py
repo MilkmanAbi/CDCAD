@@ -426,6 +426,11 @@ class Engine:
             mesh = features.modify(get(n["input"]), n["edits"], remarks,
                                    {e["profile"]: self.get("profiles", e["profile"]) for e in n["edits"] if "profile" in e})
             self.add_notes(remarks)
+        elif op == "hollow":
+            from .inner import hollow
+            remarks = []
+            mesh = hollow(get(n["input"]), n["wall"], n.get("open", ()), n.get("fill"), n.get("resolution"), n.get("result") == "core", remarks)
+            self.add_notes(remarks)
         elif op == "stretch":
             mesh = features.stretch(get(n["input"]), n["axis"], n["at"], n["by"])
         elif op == "smooth":

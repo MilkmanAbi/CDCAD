@@ -192,6 +192,9 @@ def compile_project(root, state, overrides=None):
                     node["inputs"] = [prefix+s for s in node["inputs"]]
                 for section in node.get("sections", []):
                     section["profile"] = prefix+section["profile"]
+                for edit in node.get("edits", []):
+                    if "profile" in edit:
+                        edit["profile"] = prefix+edit["profile"]
                 if "path" in node:
                     node["path"] = str((inside(root, entry["path"]).parent/document_path(node["path"])).resolve())
                 result[kind][prefix+local] = node

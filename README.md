@@ -36,6 +36,14 @@ cdcad diff samples/enclosure.stl new.stl --image diff.png    # green was added, 
 
 The holes, slots, bosses and flat faces are found by measuring the mesh. An edit touches only the features it names, and stretching doesn't scale anything, so holes stay round and walls keep their thickness. `diff` tells you what really changed, and `--within` refuses an edit that reaches outside a box you give. `cdcad adopt part.stl -o part.json` turns the file into a recipe with its hole sizes as parameters.
 
+The inside works the same way. These cut a bent cooling channel through a solid part, hollow it to 2 mm walls with a lattice, and then check what no outside view shows:
+
+```sh
+cdcad modify part.stl -o cooled.stl --edit "add channel path=-30,0,5;0,0,5;0,20,5 diameter=4 bend=6"
+cdcad hollow part.stl -o light.stl --wall 2 --open bottom --fill gyroid --cell 12 --thickness 1.2
+cdcad inside light.stl --thinner-than 1      # closed cavities and thin walls
+```
+
 To understand a part before touching it, `cdcad views part.stl --text` describes its six sides in plain words: how big, what's flat and how deep, which holes sit where. `-o part.svg` draws the same thing with dimensions, and `cdcad render part.stl --cut y -o cut.png` shows the inside.
 
 ## What it isn't
@@ -44,7 +52,7 @@ It isn't a CAD system and doesn't try to compete with one. If you want parametri
 
 It doesn't design anything for you either. There's no machine learning in it, no network access and no "describe what you want" mode. It does what the recipe says.
 
-It doesn't judge printability. It checks that a mesh is watertight and has a positive volume, and it can check sizes, volumes, masses and the fit on a build plate if you ask. Overhangs, wall thickness and supports are for you to look at.
+It doesn't judge printability. It checks that a mesh is watertight and has a positive volume, and it can check sizes, volumes, masses and the fit on a build plate if you ask. `cdcad inside` measures how thin the walls get; overhangs and supports are for you to look at.
 
 ## Install
 
@@ -167,6 +175,7 @@ r.render(part, "plate.png")
 ```sh
 cdcad build examples/heightfield.json --out-dir models
 cdcad extrude examples/outline.svg --select plate --height 3 -o plate.stl
+cdcad layers drawing.dxf -o part.stl --layer OUTLINE=5 --layer RIBS=5..12 --layer HOLES=cut
 ```
 
 A grayscale image becomes a relief. Black is the base thickness and white is the base plus the height you set, and the picture keeps the orientation you see on screen. 16-bit PNGs keep their precision, so a slow gradient doesn't show steps. SVG and DXF outlines get extruded. From an SVG only filled shapes are read, so strokes and text are ignored. 
