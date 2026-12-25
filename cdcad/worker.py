@@ -62,7 +62,7 @@ def run_lines(command_parser, execute, lines, keep_going=False):
             argv = split_line(line) if isinstance(line, str) else line
             shown = argv if isinstance(line, str) and line.strip().startswith("[") else line
             result = run_command(command_parser, execute, argv)
-            report = {"step": number, "ok": True, "command": shown, "result": result}
+            report = {"step": number, "ok": bool(isinstance(result, str) or result.get("ok", True)), "command": shown, "result": result}
         except Exception as exc:  # noqa: BLE001  reported like any failed command
             report = {"step": number, "command": shown, **error_report(exc)}
         report["seconds"] = round(time.perf_counter() - started, 3)
