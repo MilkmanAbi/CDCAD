@@ -5,13 +5,46 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
+import random
 import re
+import sys
+import time
 from pathlib import Path
 
 from ._common import CADError, atomic_bytes, document_path, json_bytes, read_json
 from .project_model import check_manifest, compile_project, inside, segment_file
 
 METADATA_DIR = ".cdcad"
+LOCK_WAIT = 10.0  # seconds to wait for other commands, which hold the lock for milliseconds
+IGNORED = (".cdcad/cache/", ".cdcad/project.lock", ".cdcad/commit.lock", ".cdcad/team.db*", ".cdcad/pending.json",
+           ".cdcad/build-state.json", ".cdcad/last-build.json", "build/")
+_held = set()
+if sys.platform == "win32":
+    import msvcrt
+
+    def _take(fd):
+        os.lseek(fd, 1 << 30, os.SEEK_SET)  # far behind the text, which stays readable
+        try:
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        except OSError:
+            return False
+        return True
+
+    def _release(fd):
+        os.lseek(fd, 1 << 30, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+else:
+    import fcntl
+
+    def _take(fd):
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return False
+        return True
+
+    def _release(fd):
+        fcntl.flock(fd, fcntl.LOCK_UN)
 LEGACY_METADATA_DIR = ".agentcad"  # metadata directory of projects created before the CDCAD rename
 
 
@@ -47,24 +80,69 @@ def project_lock(root):
     if (root/LEGACY_METADATA_DIR/"pending.json").exists():
         raise CADError(f"Unfinished write from AgentCAD in {LEGACY_METADATA_DIR}/pending.json; with the project idle, "
                        f"rename {LEGACY_METADATA_DIR} to {METADATA_DIR} and run project recover")
-    lock = root/METADATA_DIR/"project.lock"
-    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock = root/METADATA_DIR/"commit.lock"
+    if root in _held:  # waiting for ourselves would never end
+        raise CADError(f"Project is locked by another command (process {os.getpid()})")
+    if not lock.exists():
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        keep_out_of_git(root)
+    # The file stays; the system frees the lock on it when the process ends, however it ends.
+    fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o666)
     try:
-        fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
-    except FileExistsError:
+        end = time.monotonic() + LOCK_WAIT
+        while not _take(fd):
+            if time.monotonic() > end:
+                raise CADError(f"Project is locked by another command{_holder(lock)} for more than {LOCK_WAIT:g} s",
+                               hint="try again; commands hold the lock for milliseconds, so that one may be stuck")
+            time.sleep(random.uniform(0.001, 0.008))
+        _held.add(root)
         try:
-            owner = lock.read_text(encoding="ascii").strip()
-        except (OSError, UnicodeDecodeError):
-            owner = ""
-        holder = f" (process {owner})" if owner.isdigit() else ""
-        raise CADError(f"Project is locked by another command{holder}; after a crashed process "
-                       "remove .cdcad/project.lock manually")
-    try:
-        with os.fdopen(fd, "w", encoding="ascii") as lock_file:
-            lock_file.write(str(os.getpid()))
-        yield
+            old = root/METADATA_DIR/"project.lock"  # how versions before 0.7 lock
+            if old.exists():
+                raise CADError(f"Project is locked by another command{_holder(old)}; after a crashed process "
+                               "remove .cdcad/project.lock manually")
+            os.ftruncate(fd, 0)
+            os.lseek(fd, 0, os.SEEK_SET)
+            os.write(fd, str(os.getpid()).encode())
+            yield
+        finally:
+            _held.discard(root)
+            _release(fd)
     finally:
-        lock.unlink(missing_ok=True)
+        os.close(fd)
+
+
+def _holder(lock):
+    try:
+        owner = lock.read_text(encoding="ascii").strip()
+    except (OSError, UnicodeDecodeError):
+        owner = ""
+    return f" (process {owner})" if owner.isdigit() else ""
+
+
+def keep_out_of_git(root):
+    """Add what only concerns this computer to the ignore file that project init wrote."""
+    file = Path(root)/".gitignore"
+    try:
+        text = file.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return
+    missing = [line for line in IGNORED if line not in text.splitlines()]
+    if ".cdcad/project.lock" in text.splitlines() and missing:
+        atomic_bytes(file, (text.rstrip("\n") + "\n" + "\n".join(missing) + "\n").encode())
+
+
+def snapshot(root):
+    """The project's state and the id of its newest edit, read while nobody writes. The lock is
+    only held for that; what takes long works on the snapshot."""
+    with project_lock(root):
+        return read_snapshot(root)
+
+
+def read_snapshot(root):
+    """What ``snapshot`` returns, for callers that hold the lock."""
+    ids = history_ids(root)
+    return load_state(root), ids[-1] if ids else ""
 
 
 def state_files(state):
@@ -134,7 +212,7 @@ def history_ids(root):
     folder = Path(root).resolve()/METADATA_DIR/"history"
     if not folder.is_dir():
         return []
-    return sorted(p.stem for p in folder.glob("*.json") if HISTORY_ID.fullmatch(p.stem))
+    return sorted(name[:-5] for name in os.listdir(folder) if name.endswith(".json") and HISTORY_ID.fullmatch(name[:-5]))
 
 
 def history_entry(root, entry_id, current):
@@ -291,8 +369,7 @@ def init_project(root, name, template, units="mm"):
     for relative, value in state_files(state).items():
         atomic_bytes(inside(root, relative), json_bytes(value))
     # Build reports and state record absolute paths of this machine, so keep them out of version control.
-    atomic_bytes(root/".gitignore", b".cdcad/cache/\n.cdcad/project.lock\n.cdcad/pending.json\n"
-                                    b".cdcad/build-state.json\n.cdcad/last-build.json\nbuild/\n")
+    atomic_bytes(root/".gitignore", ("\n".join(IGNORED)+"\n").encode())
     atomic_bytes(root/"README.md", (f"# {manifest['name']}\n\nEditable CDCAD project. Source units: {units}. Export coordinates use millimeters.\n\n"
         "- project.json: parameters, layers, placements, attachments and assemblies.\n"
         "- segments/<layer>/<name>.json: local parametric geometry for each part.\n"
