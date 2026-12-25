@@ -14,7 +14,8 @@ Look at --preview before you use the result: it shows what was kept and where th
   cdcad cutout photo.jpg -o cut.png --object 400 300 --background 420 700       put right what it got wrong
   cdcad cutout photo.jpg -o cut.png --sheet a4                     straightened, with the real scale of the sheet it lies on
 Then cdcad trace cut.png --width 80 -o part.stl; after --sheet the picture knows its own scale and needs no --width.
-cdcad cutout --get-model small downloads the 4.6 MB network once (large: 179 MB). That is the only thing it downloads."""
+cdcad cutout --get-model small downloads the 4.6 MB network once (large: 179 MB). That is the only thing it downloads.
+The large one was trained on pictures offered for non-commercial use only; use small for commercial work."""
 
 
 def register(s):
@@ -57,7 +58,7 @@ def cutout(args):
     result = {"ok": True}
     if args.get_model:
         path, new = cut.fetch(args.get_model)
-        result |= {"model": args.get_model, "model_path": str(path), "downloaded": new}
+        result |= {"model": args.get_model, "model_path": str(path), "downloaded": new, "licence": cut.MODELS[args.get_model]["licence"]}
         if not args.input:
             return result
     if not args.input or not args.output:

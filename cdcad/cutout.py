@@ -15,9 +15,11 @@ WORK = 1400  # longer side the object is searched at
 _SOURCE = "https://github.com/danielgatis/rembg/releases/download/v0.0.0/"
 MODELS = {
     "small": {"file": "u2netp.onnx", "size": 4_574_861, "side": 320, "mean": (0.485, 0.456, 0.406), "spread": (0.229, 0.224, 0.225),
-              "sha256": "309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8", "about": "U²-Net small, 4.6 MB, under a second"},
+              "sha256": "309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8", "about": "U²-Net small, 4.6 MB, under a second",
+              "licence": "Apache-2.0, as stated by the U²-Net project"},
     "large": {"file": "isnet-general-use.onnx", "size": 178_648_008, "side": 1024, "mean": (0.5, 0.5, 0.5), "spread": (1.0, 1.0, 1.0),
-              "sha256": "60920e99c45464f2ba57bee2ad08c919a52bbf852739e96947fbb4358c0d964a", "about": "IS-Net, 179 MB, a few seconds, for fine or crowded scenes"},
+              "sha256": "60920e99c45464f2ba57bee2ad08c919a52bbf852739e96947fbb4358c0d964a", "about": "IS-Net, 179 MB, a few seconds, for fine or crowded scenes",
+              "licence": "the IS-Net project puts its code under Apache-2.0 and offers its training pictures for non-commercial use only; ask its authors before commercial use"},
 }
 
 

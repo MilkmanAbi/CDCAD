@@ -6,3 +6,7 @@ __pycache__/
 .cad-cache/
 models/
 /build/
+examples/photo-to-print/*
+!examples/photo-to-print/photo.jpg
+!examples/photo-to-print/spec.json
+!examples/photo-to-print/steps.txt

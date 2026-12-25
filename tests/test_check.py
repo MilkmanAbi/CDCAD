@@ -140,6 +140,40 @@ def test_against_a_scan_and_another_model(tmp_path, capsys):
     assert code == 2 and "units" in report["results"][-1]["why"]
 
 
+@pytest.mark.parametrize("noise", [None, 0.03, 0.1])
+@pytest.mark.parametrize("wrong", ["hole", "boss", None])
+def test_small_differences_fail_at_the_default_settings(tmp_path, capsys, noise, wrong):
+    """One hole 1 mm too large, or a missing boss, is a small share of the surface."""
+    plate().export(tmp_path/"part.stl")
+    other = plate()
+    if wrong == "hole":
+        drill = trimesh.creation.cylinder(3.5, 40, sections=96).apply_translation((30, 15, 0))
+        other = trimesh.boolean.difference([other, drill], engine="manifold")
+    elif wrong == "boss":
+        other = other.slice_plane([0, 0, 8], [0, 0, -1], cap=True)
+    file = tmp_path/"other.stl"
+    if noise is None:
+        other.export(file)
+    else:
+        file = tmp_path/"other.xyz"
+        points = sampled(other, 60_000, seed=9)[0]
+        np.savetxt(file, points + np.random.default_rng(3).normal(0, noise, points.shape), fmt="%.5f")
+    code, report = run(capsys, "check", tmp_path/"part.stl", "--against", file)
+    assert code == (2 if wrong else 0) and report["failed"] == (1 if wrong else 0)
+    if wrong == "hole":
+        assert np.hypot(*np.subtract(report["results"][-1]["worst"][0]["at"][:2], [30, 15])) == pytest.approx(3.4, abs=0.8)
+
+
+def test_a_scan_that_missed_part_of_the_model_is_not_a_pass(tmp_path, capsys):
+    plate().export(tmp_path/"part.stl")
+    points = sampled(plate(), 40_000)[0]
+    np.savetxt(tmp_path/"scan.xyz", points[points[:, 2] > 0.01], fmt="%.5f")
+    code, report = run(capsys, "check", tmp_path/"part.stl", "--against", tmp_path/"scan.xyz")
+    line = report["results"][-1]
+    assert code == 2 and line["result"] == "not measured" and line["percent_not_scanned"] > 20 and line["not_scanned"][0]["at"][2] == pytest.approx(0, abs=0.01)
+    assert run(capsys, "check", tmp_path/"part.stl", "--against", tmp_path/"scan.xyz", "--allow-unscanned", 45)[0] == 0
+
+
 def test_the_command_makes_a_spec_and_checks_a_recipe(tmp_path, capsys):
     recipe = {"version": 1, "params": {"d": 6}, "solids": {
         "block": {"op": "box", "size": [40, 30, 10]}, "drill": {"op": "cylinder", "radius": "=d/2", "height": 30},

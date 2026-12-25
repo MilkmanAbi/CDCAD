@@ -16,6 +16,17 @@ class ArgumentParser(argparse.ArgumentParser):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, allow_abbrev=False, **kwargs)
         self._negative_number_matcher = re.compile(r"-\.?\d")  # -2in is a value, not an option
+        self._mixing = False
+
+    def parse_known_args(self, args=None, namespace=None):
+        """Before Python 3.12 an optional file name was only found in front of the options."""
+        if self._mixing or not any(a.nargs == "?" and not a.option_strings for a in self._actions):
+            return super().parse_known_args(args, namespace)
+        self._mixing = True
+        try:
+            return self.parse_known_intermixed_args(args, namespace)
+        finally:
+            self._mixing = False
 
 
 def parser():

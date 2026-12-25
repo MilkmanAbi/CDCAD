@@ -132,6 +132,14 @@ def align(points, mesh, spread=0.0):
     return matrix
 
 
+def _places(points, chosen, reach):
+    """How many separate places, of at least 15 points, the chosen points form."""
+    from .scan import clusters
+    if chosen.sum() < 15:
+        return 0
+    return (np.bincount(clusters(points[chosen], reach)) >= 15).sum()
+
+
 def deviation(mesh, reference, kind, within, aligned=False):
     """Report on the distance between a model and reference points (mm). ``reference`` is a scan's
     cloud ("points") or another mesh ("mesh"); with a mesh the model is also compared with it the
@@ -150,6 +158,7 @@ def deviation(mesh, reference, kind, within, aligned=False):
     off, _ = Surface(mesh).nearest(points)
     where = points
     from scipy.spatial import cKDTree
+    from .scan import clusters
     own = sampled(mesh, 20_000, seed=3)[0]
     if kind == "mesh":
         moved = reference.copy()
@@ -164,10 +173,24 @@ def deviation(mesh, reference, kind, within, aligned=False):
         report["percent_within"] = round(100*float((np.abs(off) <= within).mean()), 2)
         report["percent_not_scanned"] = round(100*float((gap > within + 4*typical).mean()), 1)
     size = np.abs(off)
+    patch = np.zeros(len(size), dtype=bool)
+    if kind == "points":
+        # Noise is off to both sides. Where a whole neighbourhood is off to one side the shape differs,
+        # however small its share of the part.
+        near = cKDTree(points).query(points, min(30, len(points)), workers=-1)[1]
+        together = np.median(off[near], axis=1)
+        patch = np.abs(together) > within
+        report["places_off"] = int(_places(points, patch, 4*typical))
+        bare = own[gap > within + 4*typical]
+        if report["percent_not_scanned"] > 0.5:
+            label = clusters(bare, 0.03*float(np.linalg.norm(mesh.extents)))
+            report["not_scanned"] = [{"percent": round(100*float((label == k).sum())/len(own), 1), "at": (np.median(bare[label == k], axis=0).round(3) + 0.0).tolist()}
+                                     for k in range(min(6, int(label.max()) + 1)) if (label == k).sum() > 0.003*len(own)]
     report |= {"median": round(float(np.median(size)), 4), "p95": round(float(np.quantile(size, 0.95)), 4), "largest": round(float(size.max()), 4),
                "bias": round(float(np.median(off)), 4)}
     places, room = [], 0.08*float(np.linalg.norm(mesh.extents))
-    for k in np.argsort(-size)[:20_000]:
+    # Places that are off as a whole come before single stray points.
+    for k in np.lexsort((-size, ~patch))[:20_000]:
         if size[k] <= within or len(places) == 8:
             break
         if all(np.linalg.norm(where[k] - where[j]) > room for j in places):

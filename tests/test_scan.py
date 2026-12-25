@@ -79,6 +79,28 @@ def test_a_crowded_table_is_removed_when_asked(tmp_path, capsys):
     assert code == 0 and report["floor"] is True and report["solid"]["volume"] == pytest.approx(block().volume, rel=0.02)
 
 
+def test_a_glb_from_a_phone_needs_no_options(tmp_path, capsys):
+    """glTF is in metres with y up, always."""
+    body = block().copy()
+    body.apply_transform(trimesh.transformations.rotation_matrix(-np.pi/2, [1, 0, 0]))
+    body.apply_scale(0.001)
+    body.export(tmp_path/"phone.glb")
+    code, report = run(capsys, "scan", tmp_path/"phone.glb", "-o", tmp_path/"part.stl", "--no-shapes")
+    assert code == 0 and report["read_as"] == "mesh" and report["extents"] == pytest.approx([60, 40, 20], abs=0.1)
+    assert report["solid"]["volume"] == pytest.approx(block().volume, rel=0.02)
+    code, report = run(capsys, "scan", tmp_path/"phone.glb", "--up=-x", "--no-shapes")
+    assert code == 0 and report["extents"][2] == pytest.approx(60, abs=0.1)
+
+
+def test_lengths_follow_the_unit_of_the_report(tmp_path, capsys):
+    np.savetxt(tmp_path/"s.xyz", sampled(), fmt="%.5f")
+    _, metric = run(capsys, "scan", tmp_path/"s.xyz", "--from", "mm")
+    _, inches = run(capsys, "scan", tmp_path/"s.xyz", "--from", "mm", "--units", "in")
+    for key in ("point_spacing", "noise"):
+        assert inches[key]*25.4 == pytest.approx(metric[key], abs=2e-3)
+    assert inches["distances"][0]["distance"]*25.4 == pytest.approx(metric["distances"][0]["distance"], abs=2e-3)
+
+
 def test_things_are_listed_and_can_be_picked_or_cropped(tmp_path, capsys):
     ball = trimesh.sample.sample_surface(trimesh.creation.icosphere(4, 9), 8000, seed=1)[0] + [0, 80, 9]
     np.savetxt(tmp_path/"two.xyz", np.vstack([sampled(), ball]), fmt="%.5f")

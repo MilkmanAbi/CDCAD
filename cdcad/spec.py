@@ -326,15 +326,17 @@ class Check:
         """Against a scan or another model."""
         from .compare import deviation, read_reference
         item = {"file": item} if isinstance(item, str) else item
-        _known(item, {"file", "within", "percent", "align", "units"}, where)
+        _known(item, {"file", "within", "percent", "align", "units", "allow_unscanned"}, where)
         if not isinstance(item.get("file"), str):
             raise CADError(f"{where} needs a file")
         within = _number(item.get("within", self.room), f"{where} within")
-        percent = _number(item.get("percent", 95), f"{where} percent")
-        if not within > 0 or not 0 < percent <= 100:
-            raise CADError(f"{where}: within must be positive and percent at most 100")
         path = Path(self.base)/item["file"]
         reference, kind = read_reference(path)
+        # Two models have no noise, so there every bit must fit.
+        percent = _number(item.get("percent", 95 if kind == "points" else 100), f"{where} percent")
+        spare = _number(item.get("allow_unscanned", 5), f"{where} allow_unscanned")
+        if not within > 0 or not 0 < percent <= 100:
+            raise CADError(f"{where}: within must be positive and percent at most 100")
         scale = UNITS.get(item.get("units", "mm"))
         if scale is None:
             raise CADError(f"{where}: unknown unit {item['units']!r}", hint=suggest(item["units"], UNITS))
@@ -352,10 +354,17 @@ class Check:
         length = lambda v: shown(v, self.unit)
         for key in ("median", "p95", "largest", "bias"):
             report[key] = length(report[key])
-        for worst in report.get("worst", []):
-            worst["off"], worst["at"] = length(worst["off"]), [length(v) for v in worst["at"]]
-        passed = measured >= percent
+        for place in [*report.get("worst", []), *report.get("not_scanned", [])]:
+            place["at"] = [length(v) for v in place["at"]]
+            if "off" in place:
+                place["off"] = length(place["off"])
+        passed = measured >= percent and not report.get("places_off")
         hint = None
+        if passed and report.get("percent_not_scanned", 0) > spare:
+            self.say(f"matches {path.name}", "not measured", measured=measured, wanted=f"at least {percent:g}% within {within:g}", **report,
+                     why=f"what was scanned fits, but {report['percent_not_scanned']:g}% of the model has no scan points near it",
+                     hint="if those areas don't matter, or were checked another way, set \"allow_unscanned\" to the percentage you accept")
+            return
         if not passed and not item.get("align"):
             hint = "if it only lies in another place, add \"align\": true"
         self.say(f"matches {path.name}", "pass" if passed else "fail", measured=measured, wanted=f"at least {percent:g}% within {within:g}", **report, hint=hint)
