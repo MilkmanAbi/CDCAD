@@ -436,7 +436,8 @@ class Engine:
         elif op == "sphere":
             mesh = trimesh.creation.icosphere(subdivisions=n.get("subdivisions", 3), radius=n["radius"])
         elif op == "import":
-            mesh = load_mesh(self.source(n["path"]))
+            mesh = load_mesh(self.source(n["path"]), n.get("part"))
+            self.add_notes(mesh.notes)
             mesh.apply_scale(self.import_scale(n))
             if n.get("repair", False):
                 mesh = clean_mesh(mesh)

@@ -10,6 +10,7 @@ def register(s):
     i = s.add_parser("inspect", help="Print mesh topology, bounds and volume; assumes coordinates are mm")
     i.set_defaults(handler=inspect)
     i.add_argument("input")
+    i.add_argument("--part", help="Only this part of a 3MF or STEP file with several")
     i.add_argument("--require-solid", action="store_true")
     i.add_argument("--bed", nargs=3, type=float, metavar=("X", "Y", "Z"),
                    help="Build volume in mm; reports whether the part fits as modeled and in any axis-aligned orientation")
@@ -48,7 +49,13 @@ def register(s):
     sec.add_argument("--force", action="store_true")
 
 
-def single_export(mesh, args):
+def with_left_out(result, *notes):
+    """The report, with what was left out of the files it was made from."""
+    notes = list(dict.fromkeys(note for group in notes for note in group))
+    return {**result, "notes": notes} if notes else result
+
+
+def single_export(mesh, args, notes=()):
     from ..mesh import export_bytes, mesh_report
 
     path = Path(args.output).resolve()
@@ -56,20 +63,26 @@ def single_export(mesh, args):
         raise CADError(f"Output exists: {path}; use --force")
     data = export_bytes(mesh, path, args.allow_open)
     atomic_bytes(path, data)
-    return {"ok": True, "path": str(path), "units": "mm", **mesh_report(mesh)}
+    return with_left_out({"ok": True, "path": str(path), "units": "mm", **mesh_report(mesh)}, notes)
 
 
 def inspect(args):
-    from ..mesh import load_mesh, mesh_report, valid_mesh
+    from ..mesh import load_model, mesh_report, valid_mesh
 
     if args.require_fit and not args.bed:
         raise CADError("--require-fit needs --bed")
     if args.density is not None and not args.density > 0:
         raise CADError("--density must be positive (g/cm^3)")
-    mesh = load_mesh(Path(args.input))
+    model = load_model(Path(args.input))
+    mesh = model.mesh if args.part is None else model.part(args.part)
     if args.require_solid:
         valid_mesh(mesh)
     report = {"ok": True, "units": "mm", **mesh_report(mesh, args.density)}
+    if len(model.parts) > 1 and args.part is None:
+        report["parts"] = [{"name": name, "size": body.extents.round(4).tolist(), "volume": round(float(body.volume), 4),
+                            "is_volume": bool(body.is_volume), "bounds": body.bounds.round(4).tolist()} for name, body in model.parts]
+    if model.notes:
+        report["notes"] = model.notes
     if args.bed:
         report["bed_fit"] = bed_fit(report["extents"], args.bed)
         if args.require_fit and not report["bed_fit"]["fits_any_orientation"]:
@@ -98,13 +111,15 @@ def boolean_meshes(args):
 
     if len(args.inputs) < 2:
         raise CADError("Boolean command requires at least two input files")
-    return single_export(boolean(args.operation, [load_mesh(Path(x)) for x in args.inputs]), args)
+    meshes = [load_mesh(Path(x)) for x in args.inputs]
+    return single_export(boolean(args.operation, meshes), args, [note for mesh in meshes for note in mesh.notes])
 
 
 def edit_mesh(args):
     from ..mesh import clean_mesh, cut_mesh, load_mesh, transform_mesh
 
     mesh = load_mesh(Path(args.input))
+    notes = mesh.notes
     mesh = transform_mesh(mesh, {k: getattr(args, k) for k in TRANSFORM if getattr(args, k, None) is not None})
     if args.repair:
         mesh = clean_mesh(mesh)
@@ -119,7 +134,7 @@ def edit_mesh(args):
             mesh = mesh.simplify_quadric_decimation(face_count=args.faces)
     if args.hull:
         mesh = mesh.convex_hull
-    return single_export(mesh, args)
+    return single_export(mesh, args, notes)
 
 
 def winding_number(mesh, point):
@@ -159,9 +174,11 @@ def solid_bodies(mesh):
 
 
 def split_mesh(args):
-    from ..mesh import export_bytes, load_mesh
+    from ..mesh import export_bytes, load_model
 
-    parts = solid_bodies(load_mesh(Path(args.input)))
+    model = load_model(Path(args.input))
+    named = len(model.parts) > 1
+    parts = [mesh for _, mesh in model.parts] if named else solid_bodies(model.mesh)
     pending = []
     for i, part in enumerate(parts):
         path = Path(args.out_dir).resolve()/f"part_{i:03d}.stl"
@@ -170,7 +187,10 @@ def split_mesh(args):
         pending.append((path, export_bytes(part, path, args.allow_open)))
     for path, data in pending:
         atomic_bytes(path, data)
-    return {"ok": True, "parts": [str(p) for p, _ in pending]}
+    result = {"ok": True, "parts": [str(p) for p, _ in pending]}
+    if named:
+        result["names"] = model.names
+    return with_left_out(result, model.notes)
 
 
 def svg_bytes(geom):
@@ -201,10 +221,11 @@ def section_mesh(args):
 
     if Path(args.output).exists() and not args.force:
         raise CADError("Section output exists; use --force")
-    section = load_mesh(Path(args.input)).section(plane_origin=[0, 0, args.z], plane_normal=[0, 0, 1])
+    mesh = load_mesh(Path(args.input))
+    section = mesh.section(plane_origin=[0, 0, args.z], plane_normal=[0, 0, 1])
     if section is None:
         raise CADError("Plane does not intersect mesh")
     xy_loops = [loop[:, :2] for loop in section.discrete]
     geom = loops_fill(xy_loops)
     atomic_bytes(args.output, svg_bytes(geom))
-    return {"ok": True, "path": str(Path(args.output).resolve()), "z": args.z, "area": geom.area}
+    return with_left_out({"ok": True, "path": str(Path(args.output).resolve()), "z": args.z, "area": geom.area}, mesh.notes)

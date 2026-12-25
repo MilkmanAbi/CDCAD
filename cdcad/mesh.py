@@ -7,7 +7,7 @@ import numpy as np
 import trimesh
 from shapely.geometry import Polygon
 
-from ._common import CADError, EXPORT_FORMATS
+from ._common import CADError, EXPORT_FORMATS, suggest
 from ._profiles import polygons
 
 
@@ -318,8 +318,64 @@ def _matrix_3mf(text):
     return matrix
 
 
+class Model:
+    """What a file holds: ``parts`` as (name, mesh) pairs in millimetres, and ``notes`` about
+    anything that was left out."""
+
+    def __init__(self, parts, notes=()):
+        self.parts, self.notes, taken = [], list(notes), set()
+        for name, mesh in parts:
+            name = " ".join((name or "").split()) or f"part{len(self.parts) + 1}"
+            unique, n = name, 2
+            while unique in taken:
+                unique, n = f"{name}_{n}", n + 1
+            taken.add(unique)
+            self.parts.append((unique, mesh))
+
+    @property
+    def names(self):
+        return [name for name, _ in self.parts]
+
+    def part(self, name):
+        if name not in self.names:
+            raise CADError(f"No part named {name!r}", hint=suggest(name, self.names) or f"the file has: {', '.join(self.names[:40])}")
+        return dict(self.parts)[name]
+
+    @property
+    def mesh(self):
+        meshes = [mesh for _, mesh in self.parts]
+        return meshes[0] if len(meshes) == 1 else trimesh.util.concatenate(meshes)
+
+
+def _slicer_parts(archive):
+    """Names and kinds that slicers of the Bambu family keep beside the model:
+    {(object id, part id or None): (name, subtype)}."""
+    import xml.etree.ElementTree as ET
+    found = {}
+    name = next((n for n in archive.namelist() if n.lower() == "metadata/model_settings.config"), None)
+    if name is None or archive.getinfo(name).file_size > MAX_3MF_PART:
+        return found
+    try:
+        root = ET.fromstring(archive.read(name))
+    except ET.ParseError:
+        return found
+
+    def label(node):
+        return next((m.get("value") for m in node.findall("metadata") if m.get("key") == "name"), None)
+    for obj in root.iter("object"):
+        found[(obj.get("id"), None)] = (label(obj), None)
+        for part in obj.findall("part"):
+            found[(obj.get("id"), part.get("id"))] = (label(part), part.get("subtype"))
+    return found
+
+
 def read_3mf(file):
     """Read a .3mf path or file object into one mesh in millimetres."""
+    return read_3mf_model(file).mesh
+
+
+def read_3mf_model(file):
+    """Read a .3mf path or file object into a Model."""
     import xml.etree.ElementTree as ET
     import zipfile
 
@@ -361,15 +417,20 @@ def read_3mf(file):
         unit = root.get("unit", "millimeter")
         if unit not in UNITS_3MF:
             raise CADError(f"Unsupported 3MF unit: {unit}")
-        pieces = []
+        pieces, left_out = [], []
+        settings = _slicer_parts(archive)
 
-        def place(part_name, object_id, matrix, depth):
+        def place(part_name, object_id, matrix, depth, label=None):
             if depth > 32:
                 raise CADError("3MF components nest too deeply (cycle?)")
             model(part_name)
             obj = objects.get((part_name.lower(), object_id))
             if obj is None:
                 raise CADError(f"3MF build references missing object {object_id}")
+            label = obj.get("name") or label or settings.get((object_id, None), (None,))[0]
+            if obj.get("type", "model") in ("support", "solidsupport"):
+                left_out.append(f"support object {label or object_id}")
+                return
             mesh = obj.find(f"{{{NS_3MF}}}mesh")
             if mesh is not None:
                 vertices = np.array([[float(v.get("x")), float(v.get("y")), float(v.get("z"))]
@@ -378,37 +439,56 @@ def read_3mf(file):
                                   for t in mesh.iter(f"{{{NS_3MF}}}triangle")], dtype=np.int64).reshape(-1, 3)
                 if len(faces) and (faces.min() < 0 or faces.max() >= len(vertices)):
                     raise CADError(f"3MF object {object_id} has triangle indices out of range")
-                pieces.append(trimesh.Trimesh(vertices=vertices, faces=faces, process=False).apply_transform(matrix))
+                piece = trimesh.Trimesh(vertices=vertices, faces=faces, process=False)
+                if not piece.is_watertight:  # some programs write a point once per triangle
+                    joined = piece.copy()
+                    joined.merge_vertices()
+                    piece = joined if joined.is_watertight else piece
+                pieces.append((label, piece.apply_transform(matrix)))
             components = obj.find(f"{{{NS_3MF}}}components")
             if components is not None:
                 for component in components.findall(f"{{{NS_3MF}}}component"):
+                    child = component.get("objectid")
+                    name, kind = settings.get((object_id, child), (None, None))
+                    if kind and kind != "normal_part":
+                        left_out.append(f"{kind.replace('_', ' ')} {name or child}")
+                        continue
                     target = component.get(f"{{{NS_3MF_PRODUCTION}}}path") or part_name
-                    place(target.lstrip("/"), component.get("objectid"),
-                          matrix @ _matrix_3mf(component.get("transform")), depth+1)
+                    place(target.lstrip("/"), child, matrix @ _matrix_3mf(component.get("transform")), depth+1, name or label)
 
         build = root.find(f"{{{NS_3MF}}}build")
         for item in [] if build is None else build.findall(f"{{{NS_3MF}}}item"):
+            if item.get("printable") in ("0", "false"):
+                left_out.append(f"object {item.get('objectid')}, marked as not printable")
+                continue
             target = item.get(f"{{{NS_3MF_PRODUCTION}}}path") or main
             place(target.lstrip("/"), item.get("objectid"), _matrix_3mf(item.get("transform")), 0)
     if not pieces:
         raise CADError(f"{label} contains no build items with meshes")
-    combined = trimesh.util.concatenate(pieces)
-    combined.apply_scale(UNITS_3MF[unit])
-    return trimesh.Trimesh(vertices=combined.vertices, faces=combined.faces, process=True)
+    for _, mesh in pieces:
+        mesh.apply_scale(UNITS_3MF[unit])
+    return Model(pieces, [f"left out, not part of the solid: {what}" for what in left_out])
 
 
-def export_3mf(mesh):
-    """A minimal core-specification 3MF in millimetres. Byte-identical for identical meshes."""
+def export_3mf(mesh, parts=None):
+    """A minimal core-specification 3MF in millimetres. Byte-identical for identical meshes.
+    ``parts``, (name, mesh) pairs, are written as separate named objects instead of ``mesh``."""
     import zipfile
+    from xml.sax.saxutils import quoteattr
 
     def fmt(v):
         return format(float(v), ".9g")
-    vertices = "".join(f'<vertex x="{fmt(x)}" y="{fmt(y)}" z="{fmt(z)}"/>' for x, y, z in mesh.vertices)
-    triangles = "".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in mesh.faces)
+    objects = []
+    for number, (name, body) in enumerate(parts or [(None, mesh)], start=1):
+        vertices = "".join(f'<vertex x="{fmt(x)}" y="{fmt(y)}" z="{fmt(z)}"/>' for x, y, z in body.vertices.tolist())
+        triangles = "".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in body.faces.tolist())
+        label = f" name={quoteattr(name)}" if name else ""
+        objects.append(f'<object id="{number}" type="model"{label}><mesh><vertices>{vertices}</vertices>'
+                       f"<triangles>{triangles}</triangles></mesh></object>")
+    items = "".join(f'<item objectid="{number}"/>' for number in range(1, len(objects) + 1))
     model = (f'<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="{NS_3MF}">'
-             f'<metadata name="Application">CDCAD</metadata><resources><object id="1" type="model"><mesh>'
-             f"<vertices>{vertices}</vertices><triangles>{triangles}</triangles></mesh></object></resources>"
-             f'<build><item objectid="1"/></build></model>\n')
+             f'<metadata name="Application">CDCAD</metadata><resources>{"".join(objects)}</resources>'
+             f"<build>{items}</build></model>\n")
     types = ('<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
              '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
              '<Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>\n')
@@ -423,21 +503,33 @@ def export_3mf(mesh):
     return buffer.getvalue()
 
 
-def load_mesh(file):
+def load_model(file):
+    """The parts of a file (see Model). Formats without named parts give a single one."""
     file = Path(file)
     if file.suffix.lower() not in MESH_INPUTS:
         raise CADError("Mesh input must be STL, OBJ, PLY, OFF, GLB, 3MF or STEP")
     if not file.is_file():
         raise CADError(f"Mesh file not found: {file}")
     if file.suffix.lower() == ".3mf":
-        mesh = read_3mf(file)
+        model = read_3mf_model(file)
     elif file.suffix.lower() in STEP_INPUTS:
         from . import brep
-        shape = brep.read_step(file)
-        mesh = brep.tessellate(shape, brep.extent(shape))
+        model = Model([(name, brep.tessellate(shape, brep.extent(shape))) for name, shape in brep.read_step_parts(file)])
     else:
-        mesh = trimesh.load_scene(str(file), process=True).to_mesh()
-    return valid_mesh(mesh, solid=False)
+        model = Model([(file.stem, trimesh.load_scene(str(file), process=True).to_mesh())])
+    for _, mesh in model.parts:
+        valid_mesh(mesh, solid=False)
+    return model
+
+
+def load_mesh(file, part=None):
+    """Everything in a file as one mesh in millimetres, or only the part with this name. Remarks
+    about what was left out are in its ``notes``."""
+    model = load_model(file)
+    mesh = model.mesh if part is None else model.part(part)
+    mesh.notes = model.notes
+    mesh.parts = [(name, len(body.faces)) for name, body in model.parts] if part is None and len(model.parts) > 1 else []
+    return mesh
 
 
 def mesh_report(mesh, density=None):
@@ -456,16 +548,24 @@ def mesh_report(mesh, density=None):
     return report
 
 
-def export_bytes(mesh, path, allow_open=False, name=None, description=None):
-    valid_mesh(mesh, solid=not allow_open)
+def export_bytes(mesh, path, allow_open=False, name=None, description=None, parts=None, carried=()):
+    """File contents of a mesh. ``parts``, (name, mesh) pairs that make up the mesh, stay separate
+    named objects in 3MF and STEP; other formats hold one model. ``carried`` names parts that a 3MF
+    may hold as they came, even if they are not solid."""
     suffix = Path(path).suffix.lower()
+    if suffix == ".3mf" and parts:
+        solid = [part for part, _ in parts if part not in carried]
+        for part, body in parts:
+            valid_mesh(body, solid=part in solid and not allow_open)
+    else:
+        valid_mesh(mesh, solid=not allow_open)
     if suffix[1:] not in EXPORT_FORMATS:
         raise CADError("Export extension must be one of " + ", ".join("." + f for f in EXPORT_FORMATS))
     if suffix == ".3mf":
-        data = export_3mf(mesh)
+        data = export_3mf(mesh, parts)
     elif suffix in (".step", ".stp"):
         from .step import export_step
-        data = export_step(mesh, name or Path(path).stem or "part", description)
+        data = export_step(mesh, name or Path(path).stem or "part", description, parts)
     else:
         data = mesh.export(file_type=suffix[1:])
         data = data.encode() if isinstance(data, str) else data
@@ -473,8 +573,13 @@ def export_bytes(mesh, path, allow_open=False, name=None, description=None):
         if suffix == ".stl":
             reloaded = trimesh.load_mesh(io.BytesIO(data), file_type="stl", process=True)
         else:
-            reloaded = read_3mf(io.BytesIO(data))
+            reloaded = read_3mf_model(io.BytesIO(data))
+            if parts:
+                reloaded.parts = [pair for pair in reloaded.parts if pair[0] in solid]
+            reloaded = reloaded.mesh
         if not reloaded.is_volume:
             raise CADError(f"Serialized {suffix[1:].upper()} is not solid after vertex merging/rounding; "
-                           "adjust tangent contacts or tiny features, or explicitly allow open export")
+                           "adjust tangent contacts or tiny features, or explicitly allow open export",
+                           hint="bodies that touch along an edge fuse in STL; write .3mf, which keeps them apart, or union them"
+                           if suffix == ".stl" and mesh.body_count > 1 else None)
     return data

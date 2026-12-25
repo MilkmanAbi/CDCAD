@@ -13,6 +13,8 @@ The loop:
 3. `cdcad render recipe.json -o view.png` and look at the picture. The 2 x 2 sheet shows iso, front, top and right views with axis triads and the overall size. Check proportions, orientation and that holes go where they should.
 4. Add `checks` for what the person asked for (a size, a volume, a mass with `density`, `"components": {"approx": 1}` for one piece, `"fits"` for a printer bed), then `cdcad build recipe.json --out-dir out`. Report the numbers from the build report, not your estimate.
 
+To understand a model, start with the cheapest thing that answers the question: `cdcad inspect` for overall size and parts, `cdcad views part.stl --text` for the six sides with levels, holes and positions, `cdcad render` for a picture (`--view sides`, `--cut y` for the inside). If you can't see pictures, use `views --text --map`. `views` positions count from each side's lower-left corner; edit by feature name.
+
 When the person already has a model, don't rebuild it. Run `cdcad features part.stl --image names.png` to get the names and sizes of its holes, bosses and faces, change those with `cdcad modify` (with `--within` around the place that may change), then run `cdcad diff old.stl new.stl --image diff.png`, look at the picture, and report the numbers. If a feature isn't listed, say so; cut or add material with a recipe that starts from `import`.
 
 Things that commonly go wrong:

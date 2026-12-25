@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .._common import CADError, atomic_bytes, json_bytes
 from ._output import add_output
-from .view import load_subject
+from .view import load_subject, note_naming, with_notes
 
 EDIT_HELP = ("What to change, repeatable: 'hole1 diameter=5', 'hole1,hole2 remove', 'hole:3.2 diameter=4' (every 3.2 mm hole), "
              "'hole1 move=5,0,0', 'hole2 depth=8', 'boss1 height=12', 'top offset=2', '@10,5,0 diameter=4' (the one nearest "
@@ -13,6 +13,7 @@ EDIT_HELP = ("What to change, repeatable: 'hole1 diameter=5', 'hole1,hole2 remov
 
 
 def _subject_options(parser):
+    parser.add_argument("--part", help="Only this part of a 3MF or STEP file with several (cdcad inspect lists them)")
     parser.add_argument("--solid", help="Recipe solid to use (default: the first export)")
     parser.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="Override a recipe parameter")
     parser.add_argument("--base-dir", help="Resolve recipe input paths here (default: the recipe's folder)")
@@ -46,6 +47,7 @@ def register(s):
     d.set_defaults(handler=diff)
     d.add_argument("before")
     d.add_argument("after")
+    d.add_argument("--part", help="Compare only this part of files with several")
     d.add_argument("--tolerance", type=float, default=0.01, help="Ignore differences thinner than this (mm, default 0.01)")
     d.add_argument("--within", nargs=6, type=float, metavar=("X0", "Y0", "Z0", "X1", "Y1", "Z1"),
                    help="Fail when anything outside this box changed")
@@ -58,6 +60,7 @@ def register(s):
                                  "the same shape.")
     a.set_defaults(handler=adopt)
     a.add_argument("input", help="Mesh file")
+    a.add_argument("--part", help="Only this part of a 3MF or STEP file with several")
     a.add_argument("-o", "--output", required=True, help="Recipe .json to write")
     a.add_argument("--force", action="store_true", help="Replace an existing recipe")
 
@@ -96,14 +99,15 @@ def features(args):
     from ..features import detect
     from ..render import render_png
     image = _target(args.image, args.force, (".png",)) if args.image else None
-    mesh, label = load_subject(args.input, args.solid, args.set, args.base_dir)
+    mesh, label = load_subject(args.input, args.solid, args.set, args.base_dir, args.part)
     found = detect(mesh)
+    note_naming(mesh)
     result = {"ok": True, "units": "mm", "subject": label, "extents": mesh.extents.tolist(), "bounds": mesh.bounds.tolist(),
               **found.report(max(args.faces, 0))}
     if image:
         atomic_bytes(image, render_png(mesh, title=label, labels=[(f.name, f.middle) for f in found.features]))
         result["image"] = str(image)
-    return result
+    return with_notes(result, mesh)
 
 
 VECTORS, FLAGS = ("move", "to"), ("remove",)
@@ -147,9 +151,10 @@ def parse_edit(text):
 
 
 def modify(args):
+    import trimesh
     from .. import features as work
     from ..diff import Comparison
-    from ..mesh import export_bytes, mesh_report
+    from ..mesh import export_bytes, load_model, mesh_report
     from ..recipe import resolve_recipe
     if not args.edit and not args.stretch:
         raise CADError("Nothing to do: give --edit or --stretch", hint="cdcad features lists what can be edited")
@@ -168,8 +173,17 @@ def modify(args):
         last = "stretched"
     # The recipe schema checks the edits, so the command and the operation accept the same things.
     checked = resolve_recipe({"version": 1, "solids": solids, "exports": [{"solid": last, "path": "part.stl"}]})["solids"]
-    before, label = load_subject(args.input, args.solid, args.set, args.base_dir)
-    notes, after = [], before
+    model = None
+    if args.input != "-" and Path(args.input).suffix.lower() != ".json" and not args.set and not args.solid:
+        model = load_model(Path(args.input))
+        before = model.mesh if args.part is None else model.part(args.part)
+        label = Path(args.input).name + ("" if args.part is None else f": {args.part}")
+    else:
+        before, label = load_subject(args.input, args.solid, args.set, args.base_dir, args.part)
+    notes, after = [f"{note}; not in the new file either" for note in model.notes] if model else list(before.notes), before
+    if model and len(model.parts) > 1 and args.part is None:
+        notes.append(f"{len(model.parts)} parts became one object; to edit one and keep them all, use --part NAME "
+                     "with the feature names that cdcad features --part NAME gives")
     if args.edit:
         after = work.modify(after, checked["edited"]["edits"], notes)
     if args.stretch:
@@ -178,10 +192,18 @@ def modify(args):
     comparison = Comparison(before, after)
     if args.within:
         comparison.require_within(args.within)
-    data = export_bytes(after, path, args.allow_open)
+    parts, whole, carried = None, after, []
+    if args.part is not None:  # the other parts go along unchanged
+        parts = [(name, after if name == args.part else mesh) for name, mesh in model.parts]
+        whole = trimesh.util.concatenate([mesh for _, mesh in parts])
+        carried = [name for name, mesh in parts if name != args.part and not mesh.is_volume]
+        if carried and path.suffix.lower() == ".3mf":
+            notes.append(f"kept as they were, but not solid: {', '.join(carried[:8])}{' ...' if len(carried) > 8 else ''}")
+    data = export_bytes(whole, path, args.allow_open, parts=parts, carried=carried)
     atomic_bytes(path, data)
     changes = comparison.report()
     result = {"ok": True, "path": str(path), "units": "mm", "subject": label, **mesh_report(after),
+              **({"part": args.part} if args.part is not None else {}),
               "changes": {k: changes[k] for k in ("identical", "volume", "changed_bounds", "region_count", "features")}}
     if notes:
         result["notes"] = notes
@@ -191,8 +213,8 @@ def modify(args):
 def diff(args):
     from ..diff import Comparison
     image = _target(args.image, args.force, (".png",)) if args.image else None
-    before, first = load_subject(args.before)
-    after, second = load_subject(args.after)
+    before, first = load_subject(args.before, part=args.part)
+    after, second = load_subject(args.after, part=args.part)
     comparison = Comparison(before, after, args.tolerance)
     result = {"ok": True, "units": "mm", "before": first, "after": second, **comparison.report()}
     if image:
@@ -200,7 +222,7 @@ def diff(args):
         result["image"] = str(image)
     if args.within:
         comparison.require_within(args.within)
-    return result
+    return with_notes(result, before, after)
 
 
 def _relative(file, folder):
@@ -215,7 +237,7 @@ def adopt(args):
     from ..mesh import load_mesh, valid_mesh
     output = _target(args.output, args.force, (".json",))
     source = Path(args.input).resolve()
-    mesh = valid_mesh(load_mesh(source))
+    mesh = valid_mesh(load_mesh(source, args.part))
     found = detect(mesh)
     params, edits, groups = {}, [], []
     for f in sorted((f for f in found.features if f.diameter), key=lambda f: (f.kind, f.diameter)):
@@ -239,13 +261,15 @@ def adopt(args):
             edits.append({"feature": face.name, "offset": f"={face.name}_offset"})
     recipe = {"version": 1, "units": "mm", "params": params,
               "solids": {"source": {"op": "import", "path": _relative(source, output.parent), "units": "mm"}}}
+    if args.part is not None:
+        recipe["solids"]["source"]["part"] = args.part
     if edits:
         recipe["solids"]["part"] = {"op": "modify", "input": "source", "edits": edits}
     stem = re.sub(r"[^\w-]+", "-", source.stem).strip("-") or "part"
     recipe["exports"] = [{"solid": "part" if edits else "source", "path": f"{stem}-edited.stl"}]
     atomic_bytes(output, json_bytes(recipe))
-    return {"ok": True, "path": str(output), "params": params, "features": len(found.features),
-            "next": f"change the params (or use --set NAME=VALUE), then cdcad build {output.name} --out-dir out"}
+    return with_notes({"ok": True, "path": str(output), "params": params, "features": len(found.features),
+                       "next": f"change the params (or use --set NAME=VALUE), then cdcad build {output.name} --out-dir out"}, mesh)
 
 
 def _sheet(text):

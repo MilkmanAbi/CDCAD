@@ -35,6 +35,8 @@ cdcad diff samples/enclosure.stl new.stl --image diff.png    # green was added, 
 
 The holes, slots, bosses and flat faces are found by measuring the mesh. An edit touches only the features it names, and stretching doesn't scale anything, so holes stay round and walls keep their thickness. `diff` tells you what really changed, and `--within` refuses an edit that reaches outside a box you give. `cdcad adopt part.stl -o part.json` turns the file into a recipe with its hole sizes as parameters.
 
+To understand a part before touching it, `cdcad views part.stl --text` describes its six sides in plain words: how big, what's flat and how deep, which holes sit where. `-o part.svg` draws the same thing with dimensions, and `cdcad render part.stl --cut y -o cut.png` shows the inside.
+
 ## What it isn't
 
 It isn't a CAD system and doesn't try to compete with one. If you want parametric CAD in Python, look at CadQuery or build123d. CDCAD has no sketch constraints, no feature tree, and only a small preview page as a GUI. It has fillets and chamfers, on profiles and on solids, and an optional exact kernel for the solids a recipe builds from primitives. Everything else works on triangle meshes, where a curve is a polygon with as many sides as you ask for. It writes STEP so that a result can be opened in another CAD program, and with the exact kernel it reads STEP too.
