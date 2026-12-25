@@ -55,7 +55,8 @@ def _millimetres(match):
 
 def expand(text, unit="mm"):
     """An expression with every size in it written as a plain number of ``unit``."""
-    return _SIZE.sub(lambda match: f"({_millimetres(match)/UNITS[unit]!r})", text)
+    # 15 digits, so that 3/8in in inches is 0.375 and not 0.37499999999999994.
+    return _SIZE.sub(lambda match: f"({_millimetres(match)/UNITS[unit]:.15g})", text)
 
 
 def parse(text, unit="mm"):
