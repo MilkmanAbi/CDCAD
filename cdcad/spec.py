@@ -442,14 +442,18 @@ def _overlap(a, b):
 
 
 class Named:
-    """The parts of a file, for checks between them."""
+    """The parts of a loaded file, whose faces lie one part after the other in its mesh."""
 
-    def __init__(self, parts):
-        self.meshes = dict(parts)
-        self.names = self.direct = list(self.meshes)
+    def __init__(self, mesh):
+        self.mesh, self.ranges, start = mesh, {}, 0
+        for name, count in mesh.parts:
+            self.ranges[name] = (start, start := start + count)
+        self.names = self.direct = list(self.ranges)
 
     def __getitem__(self, name):
-        return self.meshes[name]
+        import trimesh
+        used, faces = np.unique(self.mesh.faces[slice(*self.ranges[name])], return_inverse=True)
+        return trimesh.Trimesh(vertices=self.mesh.vertices[used], faces=faces.reshape(-1, 3), process=False)
 
 
 def judge(mesh, spec, base=".", unit=None, parts=None):

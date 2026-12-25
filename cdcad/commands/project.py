@@ -7,7 +7,7 @@ from pathlib import Path
 
 from ._output import add_units
 from .. import team
-from .._common import CADError, EXPORT_FORMATS, atomic_bytes, document_path, json_bytes, parse_sets, read_json, read_stdin_json
+from .._common import CADError, EXPORT_FORMATS, UNITS, atomic_bytes, document_path, json_bytes, parse_sets, read_json, read_stdin_json
 from ..project_build import project_build
 from ..project_model import compile_project, project_schema, safe_name, segment_file
 from ..project_store import (
@@ -15,6 +15,8 @@ from ..project_store import (
     pointer_parent, recover as recover_project, revision, restore_part, segment_recipe, snapshot, undo_parts,
 )
 from ..schema import ANCHOR
+
+MODEL_FILES = tuple("."+f for f in EXPORT_FORMATS)
 
 
 TEAM = """When several agents work on one project:
@@ -68,6 +70,7 @@ def add_parser(subparsers):
         "stitch": "Define a named assembly",
         "set": "Edit a value by JSON pointer",
         "patch": "Apply and validate a group of source edits",
+        "modify": "Edit a part's holes, bosses and faces by name, or add some, whatever it is made from",
         "remove": "Remove a segment or assembly from the manifest",
         "restore": "Return the project to the state saved before a history entry",
     }
@@ -83,7 +86,8 @@ def add_parser(subparsers):
             sp.add_argument("--enabled", choices=["true", "false"], default="true")
         elif name == "put":
             group = sp.add_mutually_exclusive_group(required=True)
-            group.add_argument("--file", help="Segment recipe JSON; - reads stdin")
+            group.add_argument("--file", help="Segment recipe JSON (- reads stdin), or an STL, 3MF, STEP, ... file, which is copied into assets/")
+            sp.add_argument("--file-part", metavar="NAME", help="Only this part of a 3MF or STEP file with several")
             group.add_argument("--spec", help="One solid operation as JSON; wrapped as a part recipe")
             sp.add_argument("--solid", default="part")
             sp.add_argument("--layer", default="structure")
@@ -113,11 +117,19 @@ def add_parser(subparsers):
             sp.add_argument("--segment")
         elif name == "patch":
             sp.add_argument("--file", required=True, help="Patch array against {project: manifest, segments: documents}; - for stdin")
+        elif name == "modify":
+            sp.add_argument("part")
+            sp.add_argument("--edit", action="append", default=[], metavar="EDIT", help="As in cdcad modify, for example \"hole1 diameter=5\"; names from project features")
+            sp.add_argument("--stretch", nargs=3, metavar=("AXIS", "AT", "BY"), help="Afterwards lengthen the part by BY at the plane AXIS=AT")
         elif name == "remove":
             sp.add_argument("--cascade", action="store_true", help="Remove dependent assemblies/attachments too")
         elif name == "restore":
             sp.add_argument("entry", help="An id from project history, or 'last' to undo the newest edit")
             sp.add_argument("--part", action="append", metavar="NAME", help="Only this part or assembly; with 'last', to before its own newest change")
+    f = s.add_parser("features", help="The holes, bosses and faces of a part, with the names project modify takes")
+    f.add_argument("directory")
+    f.add_argument("part")
+    f.add_argument("--faces", type=int, default=6, help="Flat faces to list")
     add_team_parsers(s)
     recovery = s.add_parser("recover", help="Resolve a write interrupted by a crash")
     recovery.add_argument("directory")
@@ -168,6 +180,26 @@ def add_team_parsers(s):
     y.add_argument("directory")
 
 
+def modify_part(root, args):
+    from ..project_parts import modify
+    from ..units import parse
+    from .existing import _edit_lengths, parse_edit
+    if args.if_revision and args.if_revision != revision(snapshot(root)[0]):
+        raise CADError("Revision conflict: project changed since it was read")
+    unit = snapshot(root)[0]["project"]["units"]
+    edits = [parse_edit(text, unit) for text in args.edit]
+    if unit != "mm":  # a recipe's numbers are in the project's unit
+        edits = [_edit_lengths(edit, unit, 1/UNITS[unit]) for edit in edits]
+    stretch = None
+    if args.stretch:
+        try:
+            at, by = (parse(v, unit)/UNITS[unit] for v in args.stretch[1:])
+        except CADError as exc:
+            raise CADError("--stretch needs AXIS AT BY, for example --stretch x 0 10") from exc
+        stretch = {"axis": args.stretch[0], "at": at, "by": by}
+    return modify(root, args.part, edits, stretch, args.ticket, args.who)
+
+
 def known_segment(manifest, name):
     """Return a segment entry, or raise a CADError rather than a bare KeyError."""
     if name not in manifest["segments"]:
@@ -182,6 +214,11 @@ def execute(args):
     root = Path(args.directory).resolve()
     if command == "init":
         return init_project(root, args.name, args.template, args.units)
+    if command == "features":
+        from ..project_parts import features
+        return features(root, args.part, max(args.faces, 0))
+    if command == "modify":
+        return modify_part(root, args)
     if command == "claim":
         return team.claim(root, args.parts, args.all, args.who, args.why, team.seconds(args.lease), args.ticket, team.seconds(args.wait))
     if command == "wait":
@@ -228,7 +265,12 @@ def execute(args):
                 "parameters": params, "enabled_outputs": selection,
                 "note": "Schema and dependencies valid; geometry not evaluated"}
 
-    restored = {}
+    restored, brought = {}, None
+    if command == "put" and args.file and Path(args.file).suffix.lower() in MODEL_FILES:
+        from ..project_parts import bring_in
+        brought = bring_in(root, safe_name(args.name), args.file, safe_name(args.layer), args.file_part)
+    elif command == "put" and args.file_part:
+        raise CADError("--file-part goes with a 3MF or STEP file")
 
     def change(state):
         m, documents = state["project"], state["segments"]
@@ -252,7 +294,9 @@ def execute(args):
                 raise CADError("Name is already an assembly")
             if args.name in m["segments"] and not args.replace:
                 raise CADError("Segment exists; use --replace")
-            if args.spec is not None:
+            if brought is not None:
+                raw = brought
+            elif args.spec is not None:
                 try:
                     raw = segment_recipe(json.loads(args.spec))
                 except json.JSONDecodeError as exc:
@@ -263,7 +307,7 @@ def execute(args):
             entry = {"path": f"segments/{args.layer}/{args.name}.json", "solid": args.solid, "layer": args.layer}
             if args.name in m["segments"]:
                 entry = {**m["segments"][args.name], **entry}
-            if args.file and args.file != "-":
+            if args.file and args.file != "-" and brought is None:
                 # Imported recipe paths belong to its original directory. Keep
                 # their meaning when moving the document into this project.
                 source_dir = Path(args.file).resolve().parent

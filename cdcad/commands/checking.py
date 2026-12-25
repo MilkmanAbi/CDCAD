@@ -69,7 +69,7 @@ def check(args):
         entry |= {key: value for key, value in (("percent", args.percent), ("allow_unscanned", args.allow_unscanned)) if value is not None}
         earlier = spec.get("matches", [])
         spec = {**spec, "matches": [*(earlier if isinstance(earlier, list) else [earlier]), entry]}
-    result = {"subject": label, **judge(mesh, spec, base, parts=Named(mesh.parts) if len(getattr(mesh, "parts", [])) > 1 else None)}
+    result = {"subject": label, **judge(mesh, spec, base, parts=Named(mesh) if len(getattr(mesh, "parts", [])) > 1 else None)}
     if image:
         from ..render import render_png
         scale, labels = UNITS[result["units"]], []

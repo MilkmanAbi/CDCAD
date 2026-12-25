@@ -43,6 +43,9 @@ class Project:
         mesh.apply_scale(UNITS[self.recipe["units"]])
         return mesh
 
+    def engine_notes(self):
+        return list(self._engine.notes)
+
     def members(self, name):
         """Meshes of the parts inside an assembly, by name, made when asked for."""
         entry = self.recipe["solids"][f"@{name}"]
