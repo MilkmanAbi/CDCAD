@@ -461,8 +461,15 @@ def detect(mesh):
 
 def _tidy(body, tolerance):
     """Merge the flat faces that tools left in pieces. Manifold keeps an edge between triangles
-    that came from different inputs until they are declared one original."""
-    return body.as_original().simplify(tolerance)
+    that came from different inputs until they are declared one original.
+
+    Its simplify can move a finely curved surface by far more than the tolerance, also far away from
+    an edit, so a result is taken only if the volume stays; the extra edges do no harm."""
+    volume, allowed = body.volume(), tolerance*body.surface_area()
+    for result in (body.as_original().simplify(tolerance), body.simplify(1e-10)):
+        if abs(result.volume() - volume) <= allowed:
+            return result
+    return body.as_original()
 
 
 class _Editor:
