@@ -17,7 +17,7 @@ cdcad render examples/gyroid.json -o gyroid.png       # look at it first, no vie
 
 ## From a photo or a scan to G-code
 
-Most of the work on a part happens before and after the modelling: getting the thing off a photo or out of a scan, cleaning it up, checking that it is what was asked for, and preparing the print. CDCAD does that part in one go. This takes a photo of a plate lying on a sheet of paper, straightens it, cuts the plate out without its shadow, turns the outline into exact circles and slots, resizes a hole, adds a boss, checks the result against a written spec, draws it, and slices it:
+Most of the work on a part happens before and after the modelling: getting the thing off a photo or out of a scan, cleaning it up, checking that it is what was asked for, and preparing the print. CDCAD does that part in one go. This takes a photo of a plate lying on a sheet of paper (a rendered one, so that the true sizes are known), straightens it, cuts the plate out without its shadow, turns the outline into exact circles and slots, resizes a hole, adds a boss, checks the result against a written spec, draws it, and slices it:
 
 ```sh
 cd examples/photo-to-print
@@ -28,7 +28,7 @@ The lines in `steps.txt` are ordinary commands, and each one works on its own:
 
 ```sh
 cdcad cutout photo.jpg -o cut.png --sheet a4 --preview check.png     # background and shadow gone, true scale
-cdcad trace cut.png --thickness 6 --regular -o blank.stl             # reports "circle", 11.70 across, and so on
+cdcad trace cut.png --thickness 6 --regular -o blank.stl             # reports a circle 11.70 across (12 in truth), and so on
 cdcad modify blank.stl --edit "hole1 diameter=10" -o part.stl
 cdcad check part.stl spec.json                                       # every line: pass, fail or not measured
 cdcad slice part.stl --bed 220 220 250 --material PETG -o part.gcode
@@ -39,7 +39,8 @@ A 3D scan starts like this instead:
 ```sh
 cdcad scan desk.ply --from m                                         # what's in it, and the sizes of its faces and holes
 cdcad scan desk.ply --from m -o part.stl --points clean.ply          # a closed solid, upright, without the table
-cdcad check model.stl --against clean.ply --align --within 0.3       # how well a model you made fits the scan
+cdcad check model.stl --against clean.ply --align --within 0.3 --allow-unscanned 25
+                                                                     # how well a model you made fits; the underside wasn't scanned
 ```
 
 `cutout` needs `pip install "cdcad[photo]"` and, to find the object by itself, one download with `cdcad cutout --get-model small`. `slice` drives an OrcaSlicer, Bambu Studio or PrusaSlicer you have installed, then reads the G-code back and refuses it when it leaves the bed or doesn't match the model. Nothing is ever sent to a printer.
@@ -280,9 +281,9 @@ CDCAD stands on other people's work. None of the code below is copied into this 
 
 The networks that `cdcad cutout --get-model` downloads, which are not part of CDCAD:
 
-| Model | From | Licence |
+| Model | From | Terms |
 |---|---|---|
-| `small` | U²-Net (u2netp), [Qin et al. 2020](https://github.com/xuebinqin/U-2-Net) | Apache-2.0 |
-| `large` | IS-Net, [Qin et al. 2022](https://github.com/xuebinqin/DIS) | Apache-2.0 |
+| `small` | U²-Net (u2netp), [Qin et al. 2020](https://github.com/xuebinqin/U-2-Net) | Apache-2.0, the licence of the project |
+| `large` | IS-Net, [Qin et al. 2022](https://github.com/xuebinqin/DIS) | The code is Apache-2.0. The training pictures (DIS5K) are for non-commercial research and education only, and the project doesn't say what that means for the network. Ask the authors before commercial use |
 
 Both come as the ONNX files published by [rembg](https://github.com/danielgatis/rembg) (MIT), whose way of preparing pictures for them CDCAD follows. The slicers are separate programs that CDCAD starts: [OrcaSlicer](https://github.com/SoftFever/OrcaSlicer), [Bambu Studio](https://github.com/bambulab/BambuStudio) and [PrusaSlicer](https://github.com/prusa3d/PrusaSlicer), all AGPL-3.0. The idea of closing scans with a Poisson equation is from [Kazhdan, Bolitho and Hoppe 2006](https://hhoppe.com/proj/poissonrecon/).

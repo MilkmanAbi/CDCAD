@@ -13,7 +13,7 @@ A spec is a JSON file with only the lines you care about:
    "features": [{"name": "bolt holes", "kind": "hole", "diameter": 9, "axis": "z", "through": true, "at": [[-48, -24], [48, -24]]},
                 {"kind": "hole", "diameter": [4.9, 5.1], "count": 6}],
    "distances": [{"between": ["hole1", "hole3"], "is": 48}],
-   "matches": {"file": "scan.ply", "within": 0.3, "align": true}}
+   "matches": {"file": "scan.ply", "within": 0.3, "align": true, "allow_unscanned": 25}}
 A size is a number (with the tolerance around it), [lowest, highest], {"min": 1}, {"max": 9} or {"is": 5, "tolerance": 0.02}.
 Every line comes back as pass, fail or not measured. The exit code is 0 only when all of them pass.
   cdcad check part.stl --make spec.json                 write a spec from a model, to edit or to guard later changes
@@ -28,7 +28,8 @@ def register(s):
     c.add_argument("spec", nargs="?", help="Specification .json")
     c.add_argument("--against", metavar="FILE", help="Compare with this scan or model (in mm)")
     c.add_argument("--within", type=length, help="Allowed distance for --against (default 0.2 mm)")
-    c.add_argument("--percent", type=float, help="Share that must be within it (default 95)")
+    c.add_argument("--percent", type=float, help="Share that must be within it (default 95 for a scan, 100 for a model)")
+    c.add_argument("--allow-unscanned", type=float, metavar="PERCENT", help="Share of the model a scan may have missed (default 5)")
     c.add_argument("--align", action="store_true", help="Move the --against file onto the model first")
     c.add_argument("--make", metavar="FILE", help="Write a spec that this model fulfils")
     c.add_argument("--image", help="Draw the model with the places that failed (.png)")
@@ -42,8 +43,8 @@ def check(args):
         raise CADError("--make writes a spec and goes with neither a spec nor --against")
     if not (args.make or args.spec or args.against):
         raise CADError("Nothing to check against", hint="give a spec.json, or --against FILE; --make spec.json writes one from the model")
-    if not args.against and (args.within is not None or args.percent is not None or args.align):
-        raise CADError("--within, --percent and --align go with --against", hint='in a spec: "matches": {"file": ..., "within": ..., "align": true}')
+    if not args.against and (args.within is not None or args.percent is not None or args.align or args.allow_unscanned is not None):
+        raise CADError("--within, --percent, --align and --allow-unscanned go with --against", hint='in a spec: "matches": {"file": ..., "within": ..., "align": true}')
     made = _target(args.make, args.force, (".json",)) if args.make else None
     image = _target(args.image, args.force, (".png",)) if args.image else None
     if made and image:
@@ -64,7 +65,8 @@ def check(args):
         if unit not in UNITS:
             raise CADError(f"Unknown unit {unit!r}")
         within = float(millimetres(args.within, args.units)) if args.within is not None else 0.2
-        entry = {"file": str(Path(args.against).resolve()), "within": within/UNITS[unit], "percent": args.percent or 95, "align": args.align}
+        entry = {"file": str(Path(args.against).resolve()), "within": within/UNITS[unit], "align": args.align}
+        entry |= {key: value for key, value in (("percent", args.percent), ("allow_unscanned", args.allow_unscanned)) if value is not None}
         earlier = spec.get("matches", [])
         spec = {**spec, "matches": [*(earlier if isinstance(earlier, list) else [earlier]), entry]}
     result = {"subject": label, **judge(mesh, spec, base)}

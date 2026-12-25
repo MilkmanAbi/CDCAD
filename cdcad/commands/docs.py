@@ -188,6 +188,8 @@ Write the requirements down as a spec before you model or edit, and let `cdcad c
 Every line is pass, fail or "not measured", with the measured value. The exit code is 0 only when all pass. Before editing an
 existing part, `cdcad check part.stl --make spec.json` writes down how it is now; change the lines your edit should change and check
 the result against it. `cdcad check part.stl --against scan.ply --align` compares with a scan or another model.
+A line is also "not measured" when the scan missed more than 5 % of the model; `--allow-unscanned 25` accepts that, for example for the
+underside of a part that stood on a table.
 
 ## To the printer
 `cdcad slice part.stl -o part.gcode --settings project.3mf --image p.png` slices with the OrcaSlicer, Bambu Studio

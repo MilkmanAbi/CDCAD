@@ -143,12 +143,12 @@ A channel is a round passage through model points, with bends of radius `bend` a
 `cdcad scan part.ply` reads point clouds (PLY, XYZ, PTS, CSV, PCD; LAS with `pip install "cdcad[scan]"`) and scanned meshes (OBJ, PLY, STL, GLB, 3MF) as phone apps and scanners export them. On its own it reports what is there; `-o part.stl` writes a closed solid and `--points clean.ply` the cleaned points with their normals.
 
 - Unit: scans rarely name theirs, and phones mostly use metres. Give it with `--from m`. Numbers that can't be millimetres are refused instead of guessed.
-- Table: a flat surface with everything else on one side of it is taken as the floor and removed. The part then stands on z = 0, closed flat underneath. On a crowded table say `--floor yes`; `--floor no` leaves everything in. Without a floor, `--up y` gives the scan's upward direction.
+- Table: a flat surface with everything else on one side of it is taken as the floor and removed. The part then stands on z = 0, closed flat underneath. On a crowded table say `--floor yes`; `--floor no` leaves everything in. Without a floor, `--up y` gives the scan's upward direction (`--up=-y` for a negative one). GLB files have y up and metres by definition, and are read that way.
 - Several things: `things` lists them with their size and place. `--pick 2` takes the second largest, `--crop X0 Y0 Z0 X1 Y1 Z1` a box of the scan's own coordinates.
 - Place: the part is centred and turned square to the axes. `placed` is the 4 × 4 matrix that did it. `--keep-position` leaves the part where it was scanned.
 - Detail: the grid follows the spacing of the points. `--detail 0.5` sets it.
 
-`shapes` lists the planes, cylinders and balls the points lie on, largest first, with size, axis, centre and how far off the points are (`off_by`), and `distances` the gaps between parallel faces. An average over thousands of points is much finer than one point: with 0.05 mm of noise, bores of a test part came out within 0.02 mm. Rounded edges with a small arc are far less certain; `arc_degrees` says how much of the circle was seen. Systematic errors of the scanner, such as a wrong scale, stay in.
+`shapes` lists the planes, cylinders and balls the points lie on, largest first, with size, axis, centre and how far off the points are (`off_by`), and `distances` the gaps between parallel faces. An average over thousands of points is much finer than one point: with 0.05 mm of noise, bores of a test part came out within 0.02 mm. The list can miss features or split one in two, above all small and shallow ones: on that test part 19 to 25 of 26 round features were found, depending on the noise. A missing entry doesn't mean the feature is absent. Rounded edges with a small arc are far less certain; `arc_degrees` says how much of the circle was seen. Systematic errors of the scanner, such as a wrong scale, stay in.
 
 Under `solid`, `points_to_surface` says how well the solid follows the points, `not_scanned_percent` how much of its surface no point supports, and `not_scanned` where. Those areas are smooth guesses. Edges come out slightly rounded, about as wide as the grid. Something thin that was seen from one side only has no inside, and is refused.
 
@@ -166,7 +166,7 @@ Under `solid`, `points_to_surface` says how well the solid follows the points, `
 | `fits` | `[220, 220, 250]`, in any axis-aligned orientation |
 | `features` | Holes, hexes, slots, pockets and round bosses: see below |
 | `distances` | `{"between": ["hole1", "hole3"], "is": 48}`: between axes, or parallel faces, by the names of `cdcad features` |
-| `matches` | `{"file": "scan.ply", "within": 0.3, "percent": 95, "align": true, "units": "m"}`: a scan or another model, relative to the spec's folder |
+| `matches` | `{"file": "scan.ply", "within": 0.3, "align": true, "units": "m"}`, also with `percent` and `allow_unscanned`: a scan or another model, relative to the spec's folder |
 
 A value is a number, `[lowest, highest]`, `{"min": 1}`, `{"max": 9}` or `{"is": 5, "tolerance": 0.02}`. Unknown entries are refused, so that a typing mistake can't pass as a check.
 
@@ -176,7 +176,10 @@ Each line of the result is `pass`, `fail` or `not measured`, with the measured v
 
 `cdcad check part.stl --make spec.json` writes a spec that the model fulfils. Edit it into the requirements of the next version, or keep it to notice unwanted changes.
 
-`cdcad check part.stl --against scan.ply --align --within 0.3` compares without a spec. The scan or model is moved onto the part first; only position and rotation change, never the scale. A part that looks the same from several sides can end up turned. `percent_within` counts, `bias` is positive when the scan lies outside the model, `worst` lists places, and `percent_not_scanned` is the share of the model without scan points near it, which nothing was checked on. Two models are compared both ways, so extra material counts too.
+`cdcad check part.stl --against scan.ply --align --within 0.3` compares without a spec. The scan or model is moved onto the part first; only position and rotation change, never the scale. A part that looks the same from several sides can end up turned. `measured` is the percentage within the limit, `bias` is positive when the scan lies outside the model, and `worst` lists places.
+
+- Against a scan, 95 % of the points must be within the limit (`--percent`), which leaves room for noise. A place where the points are off together, such as a hole of another size, fails the check however small its share is; `places_off` counts them. When more than 5 % of the model has no scan points near it, the line is `not measured`, and `not_scanned` says where. A part scanned on a table never shows its underside: if that is all that is missing, accept it with `--allow-unscanned 25`.
+- Two models are compared both ways, so extra material counts too, and every bit must be within the limit.
 
 ## Slice into G-code
 
@@ -212,7 +215,7 @@ A photo sees the top edge of a thick object, which is nearer to the camera, so i
 
 `trace` needs an object that differs in brightness from an even background. For everything else, `cdcad cutout photo.jpg -o cut.png` first removes the background, and `cdcad trace cut.png --width 80 -o part.stl` goes on from there. It needs `pip install "cdcad[photo]"` (OpenCV).
 
-The object is found by a small neural network, which you download once with `cdcad cutout --get-model small` (U²-Net small, 4.6 MB) or `large` (IS-Net, 179 MB, better in crowded pictures). Nothing is downloaded without that command, the file is checked against a fixed SHA-256, and pictures never leave the computer. The files go to the user's cache folder, or to `CDCAD_MODELS`. Without a network, `--box X0 Y0 X1 Y1` around the object separates it by colour alone; that takes a dark shadow for part of it.
+The object is found by a small neural network, which you download once with `cdcad cutout --get-model small` (U²-Net small, 4.6 MB) or `large` (IS-Net, 179 MB, better in crowded pictures; its training pictures are offered for non-commercial use only, so stay with `small` for commercial work unless its authors agree). Nothing is downloaded without that command, the file is checked against a fixed SHA-256, and pictures never leave the computer. The files go to the user's cache folder, or to `CDCAD_MODELS`. Without a network, `--box X0 Y0 X1 Y1` around the object separates it by colour alone; that takes a dark shadow for part of it.
 
 The network only says where the object is. Its edge, and the holes in it, come from the colours of the full-size picture, to a fraction of a pixel. `--preview check.png` shows the result: background dimmed, edge in red. To correct it:
 

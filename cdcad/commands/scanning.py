@@ -26,7 +26,7 @@ def register(s):
     c.add_argument("-o", "--output", help="Solid to write (.stl, .3mf, ...)")
     c.add_argument("--points", metavar="FILE", help="Also write the cleaned points with normals (.ply or .xyz)")
     c.add_argument("--from", dest="source", type=unit_name, metavar="UNIT", help="Unit of the scan's numbers (m, mm, in, ...)")
-    c.add_argument("--up", choices=["x", "y", "z", "-x", "-y", "-z"], help="The scan's own upward direction, used when no floor is found")
+    c.add_argument("--up", choices=["x", "y", "z", "-x", "-y", "-z"], help="The scan's own upward direction, used when no floor is found; write --up=-y for the negative ones (default z, for glTF y)")
     c.add_argument("--floor", choices=["auto", "yes", "no"], default="auto",
                    help="Remove the surface the part stands on: when it is clear (auto), the largest one with something on it (yes), or never (no)")
     c.add_argument("--pick", type=int, default=1, metavar="N", help="Which separate thing to keep, counted from the largest (default 1)")
@@ -71,6 +71,8 @@ def scan(args):
     notes = [remark] if remark else []
     raw = [cloud.points.min(axis=0), cloud.points.max(axis=0)]
     first = np.eye(4)
+    if not args.up and Path(args.input).suffix.lower() in (".glb", ".gltf"):
+        args.up = "y"  # as fixed by the format, like its unit
     if args.up and args.up != "z":
         from trimesh.geometry import align_vectors
         way = np.eye(3)["xyz".index(args.up[-1])]*(-1 if args.up[0] == "-" else 1)

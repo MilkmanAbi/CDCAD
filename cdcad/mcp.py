@@ -200,7 +200,7 @@ TOOLS = [
          "path": {"type": "string", "description": "A mesh file, or a recipe .json"},
          "spec": {"type": ["object", "string"], "description": "The spec itself, or the path of its .json"},
          "against": {"type": "string", "description": "A scan or model it should match"}, "within": {"type": ["number", "string"], "description": "Allowed distance, default 0.2 mm"},
-         "percent": {"type": "number"}, "align": {"type": "boolean", "description": "Move the against file onto the model first"},
+         "percent": {"type": "number"}, "allow_unscanned": {"type": "number", "description": "Percent of the model a scan may have missed, default 5"}, "align": {"type": "boolean", "description": "Move the against file onto the model first"},
          "part": PART, "image": {"type": "boolean", "description": "Also draw the places that failed (default false)"}}}},
     {"name": "cdcad_run", "title": "Run several commands",
      "description": "Run cdcad command lines one after another and get every result in one answer. Stops at the first failure. "
@@ -384,8 +384,8 @@ class Server:
                 json.dump(given, f)
         try:
             argv += [str(spec)] if spec else []
-            for key in ("against", "within", "percent"):
-                argv += [f"--{key}", str(arguments[key])] if arguments.get(key) is not None else []
+            for key in ("against", "within", "percent", "allow_unscanned"):
+                argv += ["--" + key.replace("_", "-"), str(arguments[key])] if arguments.get(key) is not None else []
             argv += ["--align"] if arguments.get("align") else []
             return self.pictured(argv + _part(arguments), bool(arguments.get("image")))
         finally:
