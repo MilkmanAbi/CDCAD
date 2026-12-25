@@ -230,7 +230,7 @@ for i in range(rounds):
     assert t["granted"], t
     os.close(os.open(inside, os.O_CREAT | os.O_EXCL))  # fails when two are inside
     for k in range(2):
-        note = run("set", root, "/solids/part/note", '"%s"' % me, "--segment", part, "--ticket", t["ticket"])
+        note = run("set", root, "/solids/part/note", '"%s %d %d"' % (me, i, k), "--segment", part, "--ticket", t["ticket"])
         assert note["ok"]
         time.sleep(0.005)
     inside.unlink()
@@ -246,7 +246,7 @@ def test_eight_agents(root, same):
     agents = [python(WORK, root, "p0" if same else f"p{i}", f"agent{i}", 3) for i in range(8)]
     results = [(a.communicate(timeout=100)[1], a.returncode) for a in agents]
     assert [r for r in results if r[1]] == []
-    assert len(store.history_ids(root)) - before >= (24 if same else 8)
+    assert len(store.history_ids(root)) - before == 48
     log = run_log(root)
     order = [e["ticket"] for e in log if e["kind"] == "claimed"]
     assert len(order) == 24 and len(set(order)) == 24
