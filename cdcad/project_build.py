@@ -3,6 +3,7 @@ import hashlib
 from pathlib import Path
 import time
 
+from . import team
 from ._common import CADError, EXPORT_FORMATS, UNITS, VERSION, atomic_bytes, json_bytes, read_json, replace_file, staged_bytes
 from .project_model import compile_project
 from .project_store import METADATA_DIR, digest, project_lock, read_snapshot, revision
@@ -132,5 +133,10 @@ def project_build(root, *, segments=(), assemblies=(), layers=(), overrides=None
               "seconds": round(time.perf_counter()-started, 6)}
     if engine.notes:
         report["notes"] = list(engine.notes)
+    if team.active(root):  # for project report: what exactly was looked at
+        from .verify import Versions
+        keys = Versions(recipe, root)
+        for output in outputs:
+            output["version"] = keys.node_key("solids", output["solid"])[:12]
     atomic_bytes(root/METADATA_DIR/"last-build.json", json_bytes(report))
     return report

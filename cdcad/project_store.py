@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from . import team
-from ._common import CADError, atomic_bytes, document_path, json_bytes, read_json
+from ._common import CADError, atomic_bytes, document_path, json_bytes, read_json, suggest
 from .project_model import check_manifest, compile_project, inside, segment_file
 
 METADATA_DIR = ".cdcad"
@@ -171,7 +171,8 @@ def commit(root, before, after, action, ticket=None, who=None):
         result = write_edit(root, before, after, action, {**({"by": who} if who else {}), "parts": parts})
         if result["changed"]:
             gate.record(action, result["revision"], Path(result["history"]).stem, parts, along)
-    return {**result, "parts": parts, **({"affected": along} if along else {})}
+        news = gate.news(parts + along)
+    return {**result, "parts": parts, **({"affected": along} if along else {}), **({"news": news} if news else {})}
 
 
 def write_edit(root, before, after, action, about):
@@ -286,6 +287,42 @@ def history_snapshot(root, entry):
     if not intact:
         raise CADError(f"History entry is damaged: {entry}")
     return entry, before
+
+
+def undo_parts(root, state, names):
+    """Put parts back to before their own newest change, leaving everything else. Returns the ids
+    of the history entries used."""
+    used = {}
+    place = lambda s, n: ((s["project"]["segments"].get(n), s["segments"].get(n)), s["project"]["assemblies"].get(n))
+    for name in names:
+        now = place(state, name)
+        if now == ((None, None), None):
+            raise CADError(f"Unknown part: {name}", hint=suggest(name, [*state["project"]["segments"], *state["project"]["assemblies"]]))
+        for entry in reversed(history_ids(root)):
+            try:
+                before = history_snapshot(root, entry)[1]
+            except CADError:
+                continue  # a damaged one says nothing about this part
+            if place(before, name) != now:
+                break
+        else:
+            raise CADError(f"{name} has no earlier version in the history")
+        restore_part(state, before, name)
+        used[name] = entry
+    return used
+
+
+def restore_part(state, before, name):
+    m, old = state["project"], before["project"]
+    if name in old["segments"]:
+        m["segments"][name] = copy.deepcopy(old["segments"][name])
+        state["segments"][name] = copy.deepcopy(before["segments"][name])
+        layer = old["segments"][name]["layer"]
+        m["layers"].setdefault(layer, copy.deepcopy(old["layers"].get(layer, {"enabled": True})))
+    elif name in old["assemblies"]:
+        m["assemblies"][name] = copy.deepcopy(old["assemblies"][name])
+    else:
+        raise CADError(f"{name} did not exist then", hint="project remove takes it out")
 
 
 def mutate(root, operation, change, expected=None, ticket=None, who=None):

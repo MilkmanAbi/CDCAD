@@ -437,6 +437,17 @@ class Gate:
         self.team.log("edit", who=who, ticket=self.ticket, revision=revision, history=history, action=action, parts=parts,
                       **({"affected": along} if along else {}))
 
+    def news(self, parts):
+        """What others did or found about these parts since this ticket last heard of it."""
+        if not self.claim:
+            return []
+        around, latest = [*self.claim["objects"], *parts], {}
+        for e in events(self.team, self.claim["news"], kinds=("edit", "result")):
+            if e.get("ticket") != self.ticket and clash(e.get("parts", []) + e.get("affected", []), around):
+                latest[e["kind"], e.get("who"), *e["parts"]] = {k: e[k] for k in ("kind", "who", "action", "parts", "result", "version", "note") if k in e}
+        self.team.db.execute("update claims set news=? where id=?", (self.team.last_event(), self.claim["id"]))
+        return [e for e in latest.values() if e["kind"] == "edit" or e["result"] != "pass"][-8:]
+
 
 @contextmanager
 def editing(root, ticket, who):
@@ -470,6 +481,8 @@ def status(root):
         held = [c["objects"] for c in live]
         result["free"] = [n for n in [*m["segments"], *m["assemblies"]] if not any(clash(o, [n]) for o in held)]
         result["last_event"] = team.last_event()
+        from .verify import Project, standing
+        result["checks"] = standing(team, Project(root))
         outside = changed_outside(team, current)
         if outside:
             result["note"] = outside

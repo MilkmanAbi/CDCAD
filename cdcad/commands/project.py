@@ -12,7 +12,7 @@ from ..project_build import project_build
 from ..project_model import compile_project, project_schema, safe_name, segment_file
 from ..project_store import (
     METADATA_DIR, apply_patch, history_report, history_snapshot, init_project, load_state, mutate,
-    pointer_parent, recover as recover_project, revision, segment_recipe, snapshot,
+    pointer_parent, recover as recover_project, revision, restore_part, segment_recipe, snapshot, undo_parts,
 )
 from ..schema import ANCHOR
 
@@ -117,6 +117,7 @@ def add_parser(subparsers):
             sp.add_argument("--cascade", action="store_true", help="Remove dependent assemblies/attachments too")
         elif name == "restore":
             sp.add_argument("entry", help="An id from project history, or 'last' to undo the newest edit")
+            sp.add_argument("--part", action="append", metavar="NAME", help="Only this part or assembly; with 'last', to before its own newest change")
     add_team_parsers(s)
     recovery = s.add_parser("recover", help="Resolve a write interrupted by a crash")
     recovery.add_argument("directory")
@@ -143,8 +144,28 @@ def add_team_parsers(s):
     r = s.add_parser("release", help="Give your parts to the next in line, or leave the queue")
     r.add_argument("directory")
     r.add_argument("--ticket", required=True)
-    o = s.add_parser("status", help="Who holds what, who waits, and what is free")
+    o = s.add_parser("status", help="Who holds what, who waits, what is free, and which checks stand")
     o.add_argument("directory")
+    l = s.add_parser("watch", help="Follow what others do: edits, claims and check results")
+    l.add_argument("directory")
+    l.add_argument("--since", type=int, metavar="N", help="Events after this one (last_event of the previous answer); without it, only new ones")
+    l.add_argument("--part", metavar="NAME", help="Only what concerns this part or assembly")
+    l.add_argument("--wait", default="60", metavar="TIME", help="Answer after this long at the latest (default 60s)")
+    l.add_argument("--check", action="store_true", help="Run the specs of whatever changes, until the time is over (8h is fine)")
+    v = s.add_parser("verify", help="Check parts and assemblies against specs/NAME.json and keep the results")
+    v.add_argument("directory")
+    v.add_argument("parts", nargs="*", metavar="PART", help="Default: everything that has a spec")
+    v.add_argument("--make", action="store_true", help="Write specs that describe these parts as they are, to edit")
+    v.add_argument("--force", action="store_true", help="Replace existing specs with --make")
+    t = s.add_parser("report", help="Keep the result of your own check of a part")
+    t.add_argument("directory")
+    t.add_argument("part")
+    t.add_argument("--result", required=True, choices=["pass", "fail"])
+    t.add_argument("--version", metavar="KEY", help="The version you looked at, from project build, status or watch (default: the current one)")
+    t.add_argument("--note", metavar="TEXT", help="What you found; needed for a fail")
+    t.add_argument("--as", dest="who", metavar="NAME", help="Your name; one result is kept for each name and part")
+    y = s.add_parser("ready", help="Whether every enabled part and assembly passes its checks as it is now")
+    y.add_argument("directory")
 
 
 def known_segment(manifest, name):
@@ -169,6 +190,17 @@ def execute(args):
         return team.release(root, args.ticket)
     if command == "status":
         return team.status(root)
+    if command in ("watch", "verify", "report", "ready"):
+        from .. import verify
+        if command == "watch":
+            return verify.watch(root, args.since, args.part, team.seconds(args.wait), args.check)
+        if command == "verify":
+            return verify.verify(root, args.parts, args.make, args.force)
+        if command == "ready":
+            return verify.ready(root)
+        if args.result == "fail" and not args.note:
+            raise CADError("A fail needs a --note that says what is wrong")
+        return verify.report(root, args.part, args.version, args.result, args.note, args.who)
     if command == "recover":
         return recover_project(root, args.action)
     if command == "history":
@@ -201,9 +233,16 @@ def execute(args):
     def change(state):
         m, documents = state["project"], state["segments"]
         if command == "restore":
-            restored["entry"], snapshot = history_snapshot(root, args.entry)
-            state["project"] = copy.deepcopy(snapshot["project"])
-            state["segments"] = copy.deepcopy(snapshot["segments"])
+            if args.part and args.entry == "last":
+                restored["entry"] = undo_parts(root, state, args.part)
+                return
+            restored["entry"], earlier = history_snapshot(root, args.entry)
+            if args.part:
+                for name in args.part:
+                    restore_part(state, earlier, name)
+                return
+            state["project"] = copy.deepcopy(earlier["project"])
+            state["segments"] = copy.deepcopy(earlier["segments"])
         elif command == "layer":
             m["layers"][safe_name(args.name)] = {"enabled": args.enabled == "true"}
         elif command == "put":
