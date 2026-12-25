@@ -49,9 +49,6 @@ def _panel(mesh, view, size, scale, centre, culled, base=BASE, smooth=None, cut=
     from PIL import Image
     from .raster import Raster
     forward, right, up = _basis(view)
-    if cut is not None:  # take away the half nearer to the viewer
-        normal = cut[0] if cut[0] @ forward <= 1e-9 else -cut[0]
-        cut = (normal, float(normal @ cut[0])*cut[1])
     raster = Raster(mesh, forward, right, up, size, size, centre, scale, cut=cut, culled=culled)
     normals = mesh.face_normals
     light = -forward*0.75 + up*0.55 - right*0.35
@@ -123,7 +120,13 @@ def render_png(mesh, view="grid", size=900, title=None, max_faces=1_000_000, col
     if cut is not None:
         if not culled:
             raise CADError("A cut needs a closed model; this one has holes in its surface", hint="cdcad edit --repair may close it")
-        cut = parse_cut(cut, mesh.bounds)
+        axis, at = parse_cut(cut, mesh.bounds)
+        # The half nearer to the viewer goes. All panels of a sheet show the same half: the one the
+        # iso view shows, which is also right for front, right and top.
+        toward = axis @ _basis("iso" if view in sheets or abs(axis @ _basis(view)[0]) < 1e-9 else view)[0]
+        sign = 1.0 if toward < 0 else -1.0
+        cut = (sign*axis, sign*at)
+        cut_text = f"cut at {'xyz'[int(np.argmax(axis))]}={at:g}, {'above' if sign > 0 else 'below'} it removed"
     note = None
     if len(mesh.faces) > max_faces and colours is None:
         mesh = mesh.simplify_quadric_decimation(face_count=max_faces)
@@ -159,7 +162,7 @@ def render_png(mesh, view="grid", size=900, title=None, max_faces=1_000_000, col
     x, y, z = mesh.extents
     caption = f"{x:.3g} x {y:.3g} x {z:.3g} mm" + (f" | {title}" if title else "") + (f" | {note}" if note else "")
     if cut is not None:
-        caption += f" | cut at {'xyz'[int(np.argmax(cut[0]))]}={cut[1]:g}"
+        caption += f" | {cut_text}"
     small = _font(max(10, size//60))
     width = draw.textlength(caption, font=small)
     draw.text((sheet.width - width - 10, sheet.height - small.size - 8), caption, fill=FAINT, font=small)

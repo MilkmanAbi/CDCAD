@@ -49,7 +49,13 @@ def register(s):
     sec.add_argument("--force", action="store_true")
 
 
-def single_export(mesh, args):
+def with_left_out(result, *notes):
+    """The report, with what was left out of the files it was made from."""
+    notes = list(dict.fromkeys(note for group in notes for note in group))
+    return {**result, "notes": notes} if notes else result
+
+
+def single_export(mesh, args, notes=()):
     from ..mesh import export_bytes, mesh_report
 
     path = Path(args.output).resolve()
@@ -57,7 +63,7 @@ def single_export(mesh, args):
         raise CADError(f"Output exists: {path}; use --force")
     data = export_bytes(mesh, path, args.allow_open)
     atomic_bytes(path, data)
-    return {"ok": True, "path": str(path), "units": "mm", **mesh_report(mesh)}
+    return with_left_out({"ok": True, "path": str(path), "units": "mm", **mesh_report(mesh)}, notes)
 
 
 def inspect(args):
@@ -105,13 +111,15 @@ def boolean_meshes(args):
 
     if len(args.inputs) < 2:
         raise CADError("Boolean command requires at least two input files")
-    return single_export(boolean(args.operation, [load_mesh(Path(x)) for x in args.inputs]), args)
+    meshes = [load_mesh(Path(x)) for x in args.inputs]
+    return single_export(boolean(args.operation, meshes), args, [note for mesh in meshes for note in mesh.notes])
 
 
 def edit_mesh(args):
     from ..mesh import clean_mesh, cut_mesh, load_mesh, transform_mesh
 
     mesh = load_mesh(Path(args.input))
+    notes = mesh.notes
     mesh = transform_mesh(mesh, {k: getattr(args, k) for k in TRANSFORM if getattr(args, k, None) is not None})
     if args.repair:
         mesh = clean_mesh(mesh)
@@ -126,7 +134,7 @@ def edit_mesh(args):
             mesh = mesh.simplify_quadric_decimation(face_count=args.faces)
     if args.hull:
         mesh = mesh.convex_hull
-    return single_export(mesh, args)
+    return single_export(mesh, args, notes)
 
 
 def winding_number(mesh, point):
@@ -182,7 +190,7 @@ def split_mesh(args):
     result = {"ok": True, "parts": [str(p) for p, _ in pending]}
     if named:
         result["names"] = model.names
-    return result
+    return with_left_out(result, model.notes)
 
 
 def svg_bytes(geom):
@@ -213,10 +221,11 @@ def section_mesh(args):
 
     if Path(args.output).exists() and not args.force:
         raise CADError("Section output exists; use --force")
-    section = load_mesh(Path(args.input)).section(plane_origin=[0, 0, args.z], plane_normal=[0, 0, 1])
+    mesh = load_mesh(Path(args.input))
+    section = mesh.section(plane_origin=[0, 0, args.z], plane_normal=[0, 0, 1])
     if section is None:
         raise CADError("Plane does not intersect mesh")
     xy_loops = [loop[:, :2] for loop in section.discrete]
     geom = loops_fill(xy_loops)
     atomic_bytes(args.output, svg_bytes(geom))
-    return {"ok": True, "path": str(Path(args.output).resolve()), "z": args.z, "area": geom.area}
+    return with_left_out({"ok": True, "path": str(Path(args.output).resolve()), "z": args.z, "area": geom.area}, mesh.notes)

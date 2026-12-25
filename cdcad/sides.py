@@ -247,7 +247,7 @@ class Views:
         if self.tilted:
             result["tilted"] = self.tilted
         if self.hidden:
-            result["hidden" if self.all else "not_on_these_sides"] = self.hidden
+            result["covered" if self.all else "not_on_these_sides"] = self.hidden
         return result
 
     def text(self, label, columns=0):
@@ -260,7 +260,7 @@ class Views:
         if self.tilted:
             lines += ["", f"Tilted, so not straight on from any side: {', '.join(self.tilted)} (cdcad features has them)"]
         if self.hidden:
-            lines += ["", f"{'Hidden from every side' if self.all else 'Not visible on these sides'}: {', '.join(self.hidden)}"]
+            lines += ["", f"{'End not visible from any side (covered or internal)' if self.all else 'Not on these sides'}: {', '.join(self.hidden)}"]
         return "\n".join(lines) + "\n"
 
     def drawing(self, kind, size=1400, title=""):

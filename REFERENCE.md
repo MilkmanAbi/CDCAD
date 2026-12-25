@@ -25,7 +25,7 @@ cdcad render recipe.json -o part.png --solid lid --set width=90 --view iso --siz
 
 `render` draws a PNG of the surfaces with their edges: by default a 2 x 2 sheet of the iso, front (from −Y), top (from +Z) and right (from +X) views, each with an axis triad, and the overall size in the corner. `--view sides` shows all six sides instead, and `--view` also picks one of `iso`, `front`, `back`, `left`, `right`, `top`, `bottom`. A `.json` input is a recipe: the solid (`--solid`, default the first export) is built in memory and nothing but the picture is written. It needs no OpenGL, so it works over SSH and in CI. Meshes over a million faces are simplified for the picture only.
 
-`--cut y` takes away the half nearer to the viewer at the middle of the part and hatches the material that was cut; `--cut z=4.5` cuts at a position. It needs a closed model. `--labels` writes the names of the holes and bosses on the picture. The parts of a 3MF or STEP file get a colour each, and `--labels` then writes their names.
+`--cut y` takes away the half nearer to the viewer at the middle of the part and hatches the material that was cut; `--cut z=4.5` cuts at a position. A sheet of several views shows the same half in all of them, the one that iso shows, and the caption says which half is gone. It needs a closed model. `--labels` writes the names of the holes and bosses on the picture. The parts of a 3MF or STEP file get a colour each, and `--labels` then writes their names.
 
 ## The six sides as drawings
 
@@ -47,13 +47,15 @@ cdcad views part.stl --text --map
 
 `at` counts from the lower-left corner of that side as you look at it, and depth inwards from the side. `right` and `up` say which model axes those are: on the back, right is -X. `model` is the centre in the file's own coordinates and `corner` is where the lower-left corner is in them. To edit, use the name; a position on a side is not a model coordinate.
 
-A feature is listed only on the sides where its opening or top can be seen. Tilted features and those hidden from every side are listed by name at the end. `sloped_or_curved` is the share of a side that is not flat, so a high number means the levels don't tell the whole story: look at a picture.
+A feature is listed only on the sides where its opening or top can be seen. Tilted features, and those whose ends are covered or internal, are listed by name at the end. `sloped_or_curved` is the share of a side that is not flat, so a high number means the levels don't tell the whole story: look at a picture.
 
 ## Files with several parts
 
 `cdcad inspect assembly.3mf` lists the named parts of a 3MF or STEP file. `--part NAME` on `inspect`, `render`, `views`, `features`, `modify`, `diff` and `adopt` picks one, as does `"part"` on `import`. `modify --part lid` edits the lid and writes the other parts along unchanged, keeping their names if the output is 3MF or STEP. Without `--part`, `modify` makes one object of the file.
 
-Support objects, objects marked as not printable and slicer modifiers (negative volumes, support blockers) in a 3MF are left out, and the report's `notes` say so.
+Features are numbered over what was loaded, so `hole1` of the whole file is not `hole1` of a part. Get the names with the same `--part` you edit with.
+
+Support objects, objects marked as not printable and the modifier volumes of Bambu Studio and OrcaSlicer (negative parts, support blockers) in a 3MF are left out, and the report's `notes` say so. Modifiers written by other slicers are not recognised and count as material.
 
 ## Change an existing model
 

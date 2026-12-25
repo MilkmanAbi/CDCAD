@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .._common import CADError, atomic_bytes, json_bytes
 from ._output import add_output
-from .view import load_subject, with_notes
+from .view import load_subject, note_naming, with_notes
 
 EDIT_HELP = ("What to change, repeatable: 'hole1 diameter=5', 'hole1,hole2 remove', 'hole:3.2 diameter=4' (every 3.2 mm hole), "
              "'hole1 move=5,0,0', 'hole2 depth=8', 'boss1 height=12', 'top offset=2', '@10,5,0 diameter=4' (the one nearest "
@@ -101,6 +101,7 @@ def features(args):
     image = _target(args.image, args.force, (".png",)) if args.image else None
     mesh, label = load_subject(args.input, args.solid, args.set, args.base_dir, args.part)
     found = detect(mesh)
+    note_naming(mesh)
     result = {"ok": True, "units": "mm", "subject": label, "extents": mesh.extents.tolist(), "bounds": mesh.bounds.tolist(),
               **found.report(max(args.faces, 0))}
     if image:
@@ -181,7 +182,8 @@ def modify(args):
         before, label = load_subject(args.input, args.solid, args.set, args.base_dir, args.part)
     notes, after = [f"{note}; not in the new file either" for note in model.notes] if model else list(before.notes), before
     if model and len(model.parts) > 1 and args.part is None:
-        notes.append(f"{len(model.parts)} parts became one object; use --part NAME to edit one and keep them all")
+        notes.append(f"{len(model.parts)} parts became one object; to edit one and keep them all, use --part NAME "
+                     "with the feature names that cdcad features --part NAME gives")
     if args.edit:
         after = work.modify(after, checked["edited"]["edits"], notes)
     if args.stretch:

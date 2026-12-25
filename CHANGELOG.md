@@ -18,12 +18,13 @@ New:
 
 Changed:
 
+- `cdcad split` follows the parts of a 3MF or STEP file instead of its loose bodies when the file has several.
 - `cdcad render` draws edges and no longer misdraws surfaces that overlap in depth.
 - A `segments` count on `cylinder`, `cone`, `torus` or `revolve` (and `subdivisions` on `sphere`) gives exactly that many flat sides with the B-rep kernel too. `segments: 6` was a hexagon on meshes and round on the kernel, so a nut pocket depended on what was installed. Leave the count out for a true curve.
 
 Fixed:
 
-- 3MF: support objects, objects marked as not printable, and slicer modifiers were counted as material. They are left out and `inspect` says so.
+- 3MF: support objects, objects marked as not printable, and modifier volumes of Bambu Studio and OrcaSlicer were counted as material. They are left out and the `notes` of a report say so.
 - 3MF files that repeat a few points were taken for open meshes.
 - STEP files with solids that touch could be read but not built. Each solid is now its own body.
 - Faceted STEP files of some meshes, and of any mesh with several bodies, read back as open shells.

@@ -75,6 +75,13 @@ def with_notes(result, *meshes):
     return {**result, "notes": notes} if notes else result
 
 
+def note_naming(mesh):
+    """Feature names are numbered over what was loaded, so a part on its own has other names."""
+    if getattr(mesh, "parts", []):
+        mesh.notes = [*mesh.notes, f"these feature names are for the whole file ({len(mesh.parts)} parts); to edit one part, "
+                                   "run this again with --part NAME and use the names it gives"]
+
+
 def render(args):
     from ..render import part_colours, render_png
     output = Path(args.output).resolve()
@@ -107,6 +114,7 @@ def views(args):
     if not 200 <= args.size <= 6000:
         raise CADError("--size must be between 200 and 6000 pixels")
     mesh, label = load_subject(args.input, args.solid, args.set, args.base_dir, args.part)
+    note_naming(mesh)
     shown = Views(mesh, list(dict.fromkeys(args.side)) if args.side else SIDES)
     if output:
         atomic_bytes(output, shown.drawing(output.suffix.lower()[1:], args.size, label))

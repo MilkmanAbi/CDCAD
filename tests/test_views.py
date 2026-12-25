@@ -87,6 +87,25 @@ def test_a_cut_shows_material_where_there_is_some():
         render_png(tube, cut="x")
 
 
+def test_all_panels_of_a_cut_sheet_show_the_same_half(block, monkeypatch):
+    from cdcad import raster
+    planes = []
+    original = raster.Raster.__init__
+
+    def spy(self, *args, cut=None, **more):
+        planes.append((tuple(cut[0]), cut[1]))
+        original(self, *args, cut=cut, **more)
+    monkeypatch.setattr(raster.Raster, "__init__", spy)
+    for sheet, count in (("grid", 4), ("sides", 6)):
+        for axis, normal in (("x=120", (1, 0, 0)), ("y=60", (0, -1, 0)), ("z=50", (0, 0, 1))):
+            planes.clear()
+            render_png(block, sheet, 128, cut=axis)
+            assert len(planes) == count and set(planes) == {(normal, sum(normal)*float(axis[2:]))}
+    planes.clear()
+    render_png(block, "back", 128, cut="y=60")  # one view: its own nearer half
+    assert planes[0][0] == (0, 1, 0)
+
+
 def test_a_cut_through_touching_and_overlapping_parts_is_all_material():
     for shift in (10, 7):
         pair = trimesh.util.concatenate([trimesh.creation.box([10, 10, 10]), trimesh.creation.box([10, 10, 10]).apply_translation([0, shift, 0])])
@@ -134,8 +153,8 @@ def test_a_blind_hole_is_not_seen_from_behind_and_hidden_features_are_named():
     post.apply_translation([0, 0, -10.5])
     hollow = trimesh.boolean.union([shell, post])
     views = Views(hollow)
-    assert views.report()["hidden"] == ["boss1"]
-    assert "Hidden from every side: boss1" in views.text("x")
+    assert views.report()["covered"] == ["boss1"]
+    assert "End not visible from any side (covered or internal): boss1" in views.text("x")
 
 
 def test_tilted_features_are_named():

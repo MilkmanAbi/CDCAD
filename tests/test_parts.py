@@ -170,9 +170,23 @@ def test_every_report_says_what_was_left_out(tmp_path, capsys):
                                   "exports": [{"solid": "a", "path": "a.stl"}]}))
     for command in (["inspect", path], ["features", path], ["features", recipe], ["diff", path, path],
                     ["render", path, "-o", tmp_path/"a.png", "--size", "64"], ["adopt", path, "-o", tmp_path/"b.json"],
-                    ["modify", path, "--stretch", "x", "0", "1", "-o", tmp_path/"c.3mf"]):
+                    ["modify", path, "--stretch", "x", "0", "1", "-o", tmp_path/"c.3mf"], ["views", path],
+                    ["split", path, "--out-dir", tmp_path/"s"], ["edit", path, "--translate", 1, 0, 0, "-o", tmp_path/"e.stl"],
+                    ["boolean", "union", path, path, "-o", tmp_path/"u.stl"], ["section", path, "--z", 0, "-o", tmp_path/"z.svg"],
+                    ["build", recipe, "--out-dir", tmp_path/"o"]):
         code, report = run(capsys, *command)
         assert code == 0 and "support object" in report["notes"][0], command
+
+
+def test_reports_say_that_names_belong_to_the_whole_file(tmp_path, capsys):
+    path = tmp_path/"two.3mf"
+    parts = two_parts()
+    path.write_bytes(export_bytes(trimesh.util.concatenate([m for _, m in parts]), path, parts=parts))
+    for command in ("features", "views"):
+        assert "whole file (2 parts)" in run(capsys, command, path)[1]["notes"][0]
+        assert "notes" not in run(capsys, command, path, "--part", "base")[1]
+    main(["views", str(path), "--text"])
+    assert "whole file (2 parts)" in capsys.readouterr().out
 
 
 def test_mcp_tools_take_a_part(tmp_path):
