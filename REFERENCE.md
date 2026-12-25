@@ -180,6 +180,22 @@ cdcad trace scan.png --dpi 300 -o gasket.svg
 
 A photo sees the top edge of a thick object, which is nearer to the camera, so it traces slightly too large: about thickness / camera distance (a 10 mm part from 500 mm reads 2 % large). Shoot from further away, measure one side, and correct with `--offset`.
 
+## Take an object out of its photo
+
+`trace` needs an object that differs in brightness from an even background. For everything else, `cdcad cutout photo.jpg -o cut.png` first removes the background, and `cdcad trace cut.png --width 80 -o part.stl` goes on from there. It needs `pip install "cdcad[photo]"` (OpenCV).
+
+The object is found by a small neural network, which you download once with `cdcad cutout --get-model small` (U²-Net small, 4.6 MB) or `large` (IS-Net, 179 MB, better in crowded pictures). Nothing is downloaded without that command, the file is checked against a fixed SHA-256, and pictures never leave the computer. The files go to the user's cache folder, or to `CDCAD_MODELS`. Without a network, `--box X0 Y0 X1 Y1` around the object separates it by colour alone; that takes a dark shadow for part of it.
+
+The network only says where the object is. Its edge, and the holes in it, come from the colours of the full-size picture, to a fraction of a pixel. `--preview check.png` shows the result: background dimmed, edge in red. To correct it:
+
+- `--box X0 Y0 X1 Y1`: only this area.
+- `--object X Y` and `--background X Y`: this pixel belongs to the object, or doesn't. Both can be repeated.
+- `--no-holes`: keep the inside closed.
+
+With `--sheet a4` the picture is straightened on the sheet the object lies on, as `trace` does, and the report gives the `dpi` for `cdcad trace cut.png --dpi N`. Shadows on the paper, which `trace --sheet` alone would add to the outline, are left out. Boxes and points are always pixels of the original photo.
+
+`unclear_edge_percent` is the share of the edge where object and background have the same colour, so that its place is only estimated. The background's colours stay in the PNG, fully transparent; don't share it if they are private.
+
 ## Extrude a drawing
 
 ```powershell
