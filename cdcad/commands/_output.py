@@ -8,6 +8,14 @@ def add_output(parser):
 
 
 def add_units(parser):
-    from .._common import UNITS
+    from ..units import unit_name
 
-    parser.add_argument("--units", choices=UNITS, default="mm", help="Input dimensions (default: mm)")
+    parser.add_argument("--units", type=unit_name, metavar="UNIT", default="mm",
+                        help="Unit of plain numbers: um, mm, cm, dm, m, km, mil, in, ft, yd, pt or pc (default mm)")
+
+
+def add_report_units(parser):
+    from ..units import unit_name
+
+    parser.add_argument("--units", type=unit_name, metavar="UNIT", default="mm",
+                        help="Unit of the numbers you type and of the report (default mm; files stay in mm)")

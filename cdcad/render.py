@@ -7,7 +7,8 @@ import io
 
 import numpy as np
 
-from ._common import CADError
+from ._common import CADError, UNITS
+from .units import parse
 
 # name: (camera direction the viewer looks along, screen-up direction)
 VIEWS = {
@@ -81,19 +82,20 @@ def _panel(mesh, view, size, scale, centre, culled, base=BASE, smooth=None, cut=
     return Image.fromarray(pixels), spots
 
 
-def parse_cut(text, bounds):
-    """'x', 'y' or 'z', optionally with =POSITION, as (normal, offset). The default is the middle."""
+def parse_cut(text, bounds, unit="mm"):
+    """'x', 'y' or 'z', optionally with =POSITION, as (normal, offset). The default is the middle.
+    A position without its own unit is in ``unit``."""
     axis, equals, position = str(text).partition("=")
     if axis not in ("x", "y", "z"):
         raise CADError(f"Cannot cut at {text!r}", hint="use x, y or z, with a position if not the middle: z=4.5")
     index = "xyz".index(axis)
     try:
-        at = float(position) if equals else float(bounds[:, index].mean())
-    except ValueError as exc:
-        raise CADError(f"Cannot cut at {text!r}", hint="the position is a number in mm: z=4.5") from exc
+        at = parse(position, unit) if equals else float(bounds[:, index].mean())
+    except CADError as exc:
+        raise CADError(f"Cannot cut at {text!r}", hint="the position is a length: z=4.5 or z=0.25in") from exc
     lo, hi = bounds[:, index]
     if not lo < at < hi:
-        raise CADError(f"The cut {axis}={at:g} misses the model", hint=f"it spans {axis} from {lo:g} to {hi:g}")
+        raise CADError(f"The cut {axis}={at:g} mm misses the model", hint=f"it spans {axis} from {lo:g} to {hi:g} mm")
     return np.eye(3)[index], at
 
 
@@ -102,11 +104,12 @@ def part_colours(parts):
     return np.repeat([PARTS[i % len(PARTS)] for i in range(len(parts))], [count for _, count in parts], axis=0)
 
 
-def render_png(mesh, view="grid", size=900, title=None, max_faces=1_000_000, colours=None, labels=(), cut=None, parts=()):
+def render_png(mesh, view="grid", size=900, title=None, max_faces=1_000_000, colours=None, labels=(), cut=None, parts=(), unit="mm"):
     """PNG bytes of the mesh. ``view`` is one of VIEWS, "grid" (iso, front, top, right) or "sides"
     (all six). ``colours`` gives each face an RGB colour; ``labels`` are (text, point) pairs to
     write on it. ``cut`` ('x', 'z=4.5') takes away the nearer half and shows the material cut.
-    ``parts``, (name, number of faces) pairs, writes each part's name where it can be seen."""
+    ``parts``, (name, number of faces) pairs, writes each part's name where it can be seen.
+    The size in the corner, and a cut without its own unit, are in ``unit``."""
     from PIL import Image, ImageDraw
     from .raster import smooth_surfaces
     sheets = {"grid": (GRID, 2), "sides": (SIDES, 3)}
@@ -120,13 +123,13 @@ def render_png(mesh, view="grid", size=900, title=None, max_faces=1_000_000, col
     if cut is not None:
         if not culled:
             raise CADError("A cut needs a closed model; this one has holes in its surface", hint="cdcad edit --repair may close it")
-        axis, at = parse_cut(cut, mesh.bounds)
+        axis, at = parse_cut(cut, mesh.bounds, unit)
         # The half nearer to the viewer goes. All panels of a sheet show the same half: the one the
         # iso view shows, which is also right for front, right and top.
         toward = axis @ _basis("iso" if view in sheets or abs(axis @ _basis(view)[0]) < 1e-9 else view)[0]
         sign = 1.0 if toward < 0 else -1.0
         cut = (sign*axis, sign*at)
-        cut_text = f"cut at {'xyz'[int(np.argmax(axis))]}={at:g}, {'above' if sign > 0 else 'below'} it removed"
+        cut_text = f"cut at {'xyz'[int(np.argmax(axis))]}={at/UNITS[unit]:g}, {'above' if sign > 0 else 'below'} it removed"
     note = None
     if len(mesh.faces) > max_faces and colours is None:
         mesh = mesh.simplify_quadric_decimation(face_count=max_faces)
@@ -159,8 +162,8 @@ def render_png(mesh, view="grid", size=900, title=None, max_faces=1_000_000, col
         draw.line([(i*panel, 0), (i*panel, sheet.height)], fill=(220, 220, 216), width=1)
     for i in range(1, rows):
         draw.line([(0, i*panel), (sheet.width, i*panel)], fill=(220, 220, 216), width=1)
-    x, y, z = mesh.extents
-    caption = f"{x:.3g} x {y:.3g} x {z:.3g} mm" + (f" | {title}" if title else "") + (f" | {note}" if note else "")
+    x, y, z = mesh.extents/UNITS[unit]
+    caption = f"{x:.3g} x {y:.3g} x {z:.3g} {unit}" + (f" | {title}" if title else "") + (f" | {note}" if note else "")
     if cut is not None:
         caption += f" | {cut_text}"
     small = _font(max(10, size//60))

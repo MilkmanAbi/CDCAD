@@ -6,6 +6,7 @@ from pathlib import Path
 from ._output import add_output, add_units
 from .._common import CADError
 from ..schema import SOLID_OPS
+from ..units import dimension
 
 
 def register(s):
@@ -32,9 +33,9 @@ def register(s):
                 continue
             settings = {"required": key in required, "default": argparse.SUPPRESS, "help": rule.get("description")}
             if rule.get("type") == "array" and rule.get("minItems") == rule.get("maxItems") and rule.get("items", {}).get("type") == "number":
-                settings.update(nargs=rule["minItems"], type=float, metavar=("X", "Y", "Z")[:rule["minItems"]])
+                settings.update(nargs=rule["minItems"], type=dimension, metavar=("X", "Y", "Z")[:rule["minItems"]])
             elif rule.get("type") == "number":
-                settings["type"] = float
+                settings["type"] = float if "angle" in key else dimension
             elif rule.get("type") == "integer":
                 settings["type"] = int
             elif "enum" in rule:
@@ -48,12 +49,12 @@ def register(s):
     e.set_defaults(handler=extrude)
     e.add_argument("input", help=".svg, .dxf, or literal SVG path data with --path-data")
     e.add_argument("--path-data", action="store_true", help="Treat the positional input as literal SVG path data")
-    e.add_argument("--height", type=float, required=True)
-    e.add_argument("--z", type=float, default=0, help="Base elevation (default: 0)")
-    e.add_argument("--tolerance", type=float, help="DXF curve flattening tolerance (default: 0.05)")
+    e.add_argument("--height", type=dimension, required=True)
+    e.add_argument("--z", type=dimension, default=0, help="Base elevation (default: 0)")
+    e.add_argument("--tolerance", type=dimension, help="DXF curve flattening tolerance (default: 0.05)")
     add_units(e)
-    e.add_argument("--step", type=float, default=.5, help="SVG maximum sample spacing")
-    e.add_argument("--width", type=float, help="Stroke width for --path-data")
+    e.add_argument("--step", type=dimension, default=.5, help="SVG maximum sample spacing")
+    e.add_argument("--width", type=dimension, help="Stroke width for --path-data")
     e.add_argument("--select", action="append", help="SVG filled shape ID or DXF layer; repeatable")
     add_output(e)
 

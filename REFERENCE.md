@@ -12,7 +12,7 @@ cdcad make --help
 cdcad make cone --help
 ```
 
-Dimensions default to millimeters. Pass `--units cm`, `--units m`, or `--units in` to model in other units. Exported coordinates use millimeters. `make` covers arch, wall, panel, frame, beam, box, cylinder, cone, sphere and torus; the flags come from the same operation table as recipes.
+Dimensions default to millimeters. Pass `--units in` (or any other unit, see [Units](#units)) to model in other units, or give one number its own: `--size 2in 3/8in 10`. Exported coordinates use millimeters. `make` covers arch, wall, panel, frame, beam, box, cylinder, cone, sphere and torus; the flags come from the same operation table as recipes.
 
 Check a part against a printer's build volume with `cdcad inspect block.stl --bed 150 150 150`. The report gains `bed_fit`: whether the part fits as modeled, whether it fits with the axes reassigned, and the clearance per axis in mm. `--require-fit` turns a part that fits in no axis-aligned orientation into an error, so a script can gate on it. `--density` (g/cm³; PLA is about 1.24) adds `mass_g`.
 
@@ -48,6 +48,27 @@ cdcad views part.stl --text --map
 `at` counts from the lower-left corner of that side as you look at it, and depth inwards from the side. `right` and `up` say which model axes those are: on the back, right is -X. `model` is the centre in the file's own coordinates and `corner` is where the lower-left corner is in them. To edit, use the name; a position on a side is not a model coordinate.
 
 A feature is listed only on the sides where its opening or top can be seen. Tilted features, and those whose ends are covered or internal, are listed by name at the end. `sloped_or_curved` is the share of a side that is not flat, so a high number means the levels don't tell the whole story: look at a picture.
+
+## Units
+
+The units are `um`, `mm`, `cm`, `dm`, `m`, `km`, `mil`, `in`, `ft`, `yd`, `pt` (1/72 in) and `pc` (12 pt). Longer names such as `inches`, `feet` or `thou` work too. Exported files are in millimetres whatever you type.
+
+```powershell
+cdcad units                                        # the list
+cdcad units 3/8in                                  # in every unit
+cdcad units 3/8in mm                               # in one
+cdcad units part.stl                               # its size if the numbers are mm, in, cm...
+cdcad units part.stl --from in -o fixed.stl        # it was drawn in inches: correct it
+cdcad units part.stl --to in -o for-other-cad.stl  # write inches for a program that expects them
+```
+
+A length can carry its unit: `2in`, `2.5 mm`, `3/8in`, `1 3/8 in`. That works in the options of `make`, `extrude`, `modify`, `diff`, `edit`, `section`, `inspect --bed`, `render --cut` and `trace`, in `--set width=2in`, and as a parameter in a recipe. Elsewhere in a recipe write an expression: `"=2in + 3mm"`. A fraction of two whole numbers belongs to the unit after it, so `3/8in` is three eighths of an inch; to divide by a size, use parentheses: `12/(2in)`. Areas, volumes and angles have no such notation.
+
+`--units in` on `inspect`, `features`, `views`, `render`, `modify`, `diff`, `edit` and `section` sets the unit of the plain numbers you type and of the report. `adopt --units in` writes a recipe in inches. A number with its own unit ignores `--units`.
+
+STL, OBJ, PLY, OFF and GLB hold bare numbers, which CDCAD reads as mm. `cdcad units FILE` can't know what they were meant as; `plausible` lists the units that give a desktop-sized part. 3MF and STEP state their unit and are converted when read, so `--from` is only for one that states the wrong unit.
+
+`--from` on a recipe changes what its plain numbers mean. Sizes with their own unit and imported files stay as they are. In a check, `fits` is always in mm. A recipe in `km` suits terrain, not small parts: a millimetre is 0.000001 km, too small to compute with.
 
 ## Files with several parts
 
@@ -299,7 +320,7 @@ Each node also requires `op`. References point to nodes in the same namespace, e
 
 ## Coordinates, units and source formats
 
-- Recipe dimensions use `mm` (default), `cm`, `m`, or `in`. Exported coordinates are always **millimeters**. STL has no unit metadata; 3MF output declares millimeters. Mesh inspection and quick mesh editing assume their input coordinates are already mm; 3MF input is converted from the file's declared unit.
+- Recipe dimensions use `mm` by default, or any other [unit](#units). Exported coordinates are always **millimeters**. STL has no unit metadata; 3MF output declares millimeters. Mesh inspection and quick mesh editing assume their input coordinates are already mm; 3MF input is converted from the file's declared unit.
 - Extrusions start at Z=0 by default and grow upward. Rectangles, circles and ellipses are centered on their `center` (default `[0,0]`). Primitive boxes, cylinders, cones, spheres and tori are centered on the origin. This differs deliberately from extrusion's Z origin.
 - Coordinates are right-handed, and extrusion grows along +Z. Transforms use the origin as pivot and apply scale, then rotation, then translation. Rotation is fixed-axis XYZ Euler in degrees; a positive Z rotation turns +X toward +Y. Matrices act on homogeneous column vectors. A `cut` keeps the side its `normal` points toward.
 - SVG physical dimensions and `viewBox` are respected at 96 PPI; a unitless pixel is 25.4/96 mm. SVG transforms are applied. The Y axis is flipped by default for right-handed CAD coordinates, which can produce negative Y positions. Use a profile transform to move it. Import precision is limited by SVG parsing and curve sampling.

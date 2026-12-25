@@ -8,21 +8,23 @@ Two kinds of expression appear in a recipe:
   implicit solid is a function of x, y and z). It stays text, with the parameters it
   reads written in as numbers, and is evaluated on a grid by the geometry engine.
 """
-from ._common import CADError, parse_sets, read_json, read_stdin_json, suggest
+from ._common import CADError, UNITS, parse_sets, read_json, read_stdin_json, suggest
 from .expr import check, evaluate, evaluate_checked, field_text
+from .units import canonical, expand, is_size
 
 RESERVED = {"pi", "tau"}
 
 
-def expression(text, params):
+def expression(text, params, unit="mm"):
     """Evaluate one arithmetic expression (without its '=') with the given parameters."""
-    return evaluate(text, params)
+    return evaluate(expand(text, unit), params)
 
 
-def resolve_parameters(raw_params, overrides=None, *, dependencies=None):
+def resolve_parameters(raw_params, overrides=None, *, dependencies=None, unit="mm"):
     """Resolve parameter values in dependency order.
 
-    ``dependencies``, when given, receives {name: names it reads}.
+    ``dependencies``, when given, receives {name: names it reads}. Sizes such as "2in" become
+    numbers of ``unit``.
     """
     if not isinstance(raw_params, dict):
         raise CADError("params must be an object")
@@ -38,14 +40,16 @@ def resolve_parameters(raw_params, overrides=None, *, dependencies=None):
         if not isinstance(name, str) or not name.isidentifier() or name in RESERVED:
             raise CADError(f"Invalid or reserved parameter name: {name}",
                            hint="parameter names are identifiers like width or hole_r; pi and tau are constants")
+        if is_size(value):
+            value = f"={value}"
         if isinstance(value, str) and value.startswith("="):
             try:
-                checked[name] = check(value[1:], pending.keys())
+                checked[name] = check(expand(value[1:], unit), pending.keys())
             except CADError as exc:
                 raise CADError(f"Parameter {name}: {exc}", hint=exc.hint) from exc
             reads[name] = checked[name].names & pending.keys()
         elif type(value) not in (int, float) or value != value or value in (float("inf"), float("-inf")):
-            raise CADError(f"Parameter {name} must be a finite number or =expression")
+            raise CADError(f"Parameter {name} must be a finite number, a size such as \"2in\", or =expression")
         else:
             reads[name] = set()
     if dependencies is not None:
@@ -86,8 +90,8 @@ def _variables(schema):
 
 
 class _Resolver:
-    def __init__(self, params):
-        self.params = params
+    def __init__(self, params, unit="mm"):
+        self.params, self.unit = params, unit
         self.used = set()
 
     def value(self, obj, schema=None, where=""):
@@ -96,7 +100,7 @@ class _Resolver:
         variables = _variables(schema)
         if variables is not None and isinstance(obj, str):
             try:
-                text, names = field_text(obj, variables, self.params)
+                text, names = field_text(expand(obj, self.unit), variables, self.params)
             except CADError as exc:
                 raise CADError(f"{where}: {exc}", hint=exc.hint or
                                f"this field is a function of {', '.join(variables)}; parameters may be used too") from exc
@@ -104,7 +108,7 @@ class _Resolver:
             return text
         if isinstance(obj, str) and obj.startswith("="):
             try:
-                checked = check(obj[1:], self.params.keys())
+                checked = check(expand(obj[1:], self.unit), self.params.keys())
                 value = evaluate_checked(checked, self.params)
             except CADError as exc:
                 raise CADError(f"{where}: {exc}" if where else str(exc), hint=exc.hint) from exc
@@ -121,15 +125,33 @@ class _Resolver:
         return obj
 
 
+def _short_units(raw):
+    """The recipe with unit names such as "inch" written the short way."""
+    def short(node):
+        try:
+            return {**node, "units": canonical(node["units"])}
+        except CADError:
+            return node  # validation reports it
+    if "units" in raw:
+        raw = short(raw)
+    if isinstance(raw.get("solids"), dict):
+        raw = {**raw, "solids": {name: short(node) if isinstance(node, dict) and "units" in node else node
+                                 for name, node in raw["solids"].items()}}
+    return raw
+
+
 def resolve_details(raw, overrides=None):
     """Resolve a raw recipe; returns (resolved recipe, info) where info has the
     parameters each parameter reads and the parameters node values read."""
     from .schema import PROFILE_OPS, SOLID_OPS, validate_resolved
     if not isinstance(raw, dict):
         raise CADError("Recipe must be a JSON object")
+    raw = _short_units(raw)
+    unit = raw.get("units", "mm")
+    unit = unit if isinstance(unit, str) and unit in UNITS else "mm"  # validation reports anything else
     dependencies = {}
-    params = resolve_parameters(raw.get("params", {}), overrides, dependencies=dependencies)
-    resolver = _Resolver(params)
+    params = resolve_parameters(raw.get("params", {}), overrides, dependencies=dependencies, unit=unit)
+    resolver = _Resolver(params, unit)
     result = {}
     for key, value in raw.items():
         if key == "params":
@@ -142,6 +164,12 @@ def resolve_details(raw, overrides=None):
                 schema = {"properties": spec[1]} if spec else None
                 nodes[name] = resolver.value(node, schema, f"{key}/{name}")
             result[key] = nodes
+        elif key == "checks" and isinstance(value, list):
+            # A printer bed is in mm whatever the recipe's unit is, so "=10in" there must be too.
+            bed = _Resolver(params, "mm")
+            result[key] = [{k: (bed if k == "fits" else resolver).value(v, None, f"{key}/{i}/{k}") for k, v in item.items()}
+                           if isinstance(item, dict) else item for i, item in enumerate(value)]
+            resolver.used |= bed.used
         else:
             result[key] = resolver.value(value, None, key)
     if "params" not in result and "params" in raw:

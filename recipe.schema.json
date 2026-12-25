@@ -15,12 +15,20 @@
     },
     "units": {
       "enum": [
+        "um",
         "mm",
         "cm",
+        "dm",
         "m",
-        "in"
+        "km",
+        "mil",
+        "in",
+        "ft",
+        "yd",
+        "pt",
+        "pc"
       ],
-      "description": "mm (default), cm, m or in: the unit of every length in the recipe; exports are always mm"
+      "description": "Unit of every plain length in the recipe: um, mm (default), cm, dm, m, km, mil, in, ft, yd, pt or pc. A size may name its own, as in \"=2in + 3mm\". Exports are always mm"
     },
     "description": {
       "type": "string",
@@ -31,7 +39,7 @@
       "additionalProperties": {
         "type": "number"
       },
-      "description": "Named numbers or =expressions; any string value starting with = elsewhere is arithmetic on them"
+      "description": "Named numbers, sizes such as \"3/8in\", or =expressions; any string value starting with = elsewhere is arithmetic on them"
     },
     "density": {
       "type": "number",
@@ -2177,10 +2185,18 @@
               },
               "units": {
                 "enum": [
+                  "um",
                   "mm",
                   "cm",
+                  "dm",
                   "m",
-                  "in"
+                  "km",
+                  "mil",
+                  "in",
+                  "ft",
+                  "yd",
+                  "pt",
+                  "pc"
                 ],
                 "description": "Units of the file's coordinates"
               },

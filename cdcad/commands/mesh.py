@@ -1,9 +1,10 @@
 """Mesh inspection, editing, boolean, component, and section commands."""
 from pathlib import Path
 
-from ._output import add_output
+from ._output import add_output, add_report_units
 from .._common import CADError, atomic_bytes
 from ..schema import TRANSFORM
+from ..units import convert, length, millimetres
 
 
 def register(s):
@@ -11,8 +12,9 @@ def register(s):
     i.set_defaults(handler=inspect)
     i.add_argument("input")
     i.add_argument("--part", help="Only this part of a 3MF or STEP file with several")
+    add_report_units(i)
     i.add_argument("--require-solid", action="store_true")
-    i.add_argument("--bed", nargs=3, type=float, metavar=("X", "Y", "Z"),
+    i.add_argument("--bed", nargs=3, type=length, metavar=("X", "Y", "Z"),
                    help="Build volume in mm; reports whether the part fits as modeled and in any axis-aligned orientation")
     i.add_argument("--require-fit", action="store_true", help="With --bed, fail unless the part fits in some axis-aligned orientation")
     i.add_argument("--density", type=float, metavar="G_PER_CM3",
@@ -22,13 +24,14 @@ def register(s):
     edit.add_argument("input")
     edit.add_argument("--scale", nargs=3, type=float, metavar=("X", "Y", "Z"))
     edit.add_argument("--rotate", nargs=3, type=float, metavar=("X", "Y", "Z"), help="Euler degrees")
-    edit.add_argument("--translate", nargs=3, type=float, metavar=("X", "Y", "Z"))
+    edit.add_argument("--translate", nargs=3, type=length, metavar=("X", "Y", "Z"))
     edit.add_argument("--repair", action="store_true")
-    edit.add_argument("--cut-origin", nargs=3, type=float)
+    edit.add_argument("--cut-origin", nargs=3, type=length)
     edit.add_argument("--cut-normal", nargs=3, type=float)
     edit.add_argument("--no-cap", action="store_true")
     edit.add_argument("--faces", type=int)
     edit.add_argument("--hull", action="store_true")
+    add_report_units(edit)
     add_output(edit)
     bo = s.add_parser("boolean", help="Solid mesh union/difference/intersection; first input is base for difference")
     bo.set_defaults(handler=boolean_meshes)
@@ -44,7 +47,8 @@ def register(s):
     sec = s.add_parser("section", help="Export a horizontal cross section as SVG (coordinates assumed mm)")
     sec.set_defaults(handler=section_mesh)
     sec.add_argument("input")
-    sec.add_argument("--z", required=True, type=float)
+    sec.add_argument("--z", required=True, type=length)
+    add_report_units(sec)
     sec.add_argument("--output", "-o", required=True)
     sec.add_argument("--force", action="store_true")
 
@@ -58,12 +62,13 @@ def with_left_out(result, *notes):
 def single_export(mesh, args, notes=()):
     from ..mesh import export_bytes, mesh_report
 
+    unit = getattr(args, "units", "mm")
     path = Path(args.output).resolve()
     if path.exists() and not args.force:
         raise CADError(f"Output exists: {path}; use --force")
     data = export_bytes(mesh, path, args.allow_open)
     atomic_bytes(path, data)
-    return with_left_out({"ok": True, "path": str(path), "units": "mm", **mesh_report(mesh)}, notes)
+    return with_left_out(convert({"ok": True, "path": str(path), "units": "mm", **mesh_report(mesh)}, unit), notes)
 
 
 def inspect(args):
@@ -84,11 +89,11 @@ def inspect(args):
     if model.notes:
         report["notes"] = model.notes
     if args.bed:
-        report["bed_fit"] = bed_fit(report["extents"], args.bed)
+        report["bed_fit"] = bed_fit(report["extents"], millimetres(args.bed, args.units))
         if args.require_fit and not report["bed_fit"]["fits_any_orientation"]:
-            raise CADError(f"Part {[round(e, 3) for e in report['extents']]} mm does not fit a {args.bed} mm build volume "
+            raise CADError(f"Part {[round(e, 3) for e in report['extents']]} mm does not fit a {millimetres(args.bed, args.units)} mm build volume "
                            "in any axis-aligned orientation")
-    return report
+    return convert(report, args.units)
 
 
 FIT_TOLERANCE = 1e-4  # mm; STL stores float32, so a 140 mm part can read 140.00001
@@ -120,6 +125,7 @@ def edit_mesh(args):
 
     mesh = load_mesh(Path(args.input))
     notes = mesh.notes
+    args.translate, args.cut_origin = millimetres(args.translate, args.units), millimetres(args.cut_origin, args.units)
     mesh = transform_mesh(mesh, {k: getattr(args, k) for k in TRANSFORM if getattr(args, k, None) is not None})
     if args.repair:
         mesh = clean_mesh(mesh)
@@ -221,11 +227,12 @@ def section_mesh(args):
 
     if Path(args.output).exists() and not args.force:
         raise CADError("Section output exists; use --force")
+    z = millimetres(args.z, args.units)
     mesh = load_mesh(Path(args.input))
-    section = mesh.section(plane_origin=[0, 0, args.z], plane_normal=[0, 0, 1])
+    section = mesh.section(plane_origin=[0, 0, z], plane_normal=[0, 0, 1])
     if section is None:
         raise CADError("Plane does not intersect mesh")
     xy_loops = [loop[:, :2] for loop in section.discrete]
     geom = loops_fill(xy_loops)
     atomic_bytes(args.output, svg_bytes(geom))
-    return with_left_out({"ok": True, "path": str(Path(args.output).resolve()), "z": args.z, "area": geom.area}, mesh.notes)
+    return with_left_out(convert({"ok": True, "units": "mm", "path": str(Path(args.output).resolve()), "z": z, "area": geom.area}, args.units), mesh.notes)

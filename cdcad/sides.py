@@ -13,10 +13,11 @@ import math
 
 import numpy as np
 
-from ._common import CADError
+from ._common import CADError, UNITS
 from .features import _number, _numbers, detect
 from .raster import Raster, smooth_surfaces
 from .render import INK, SIDES, _basis, _font
+from .units import convert, shown
 
 PIXELS = 700          # longest side of the grid that decides what is visible
 STRAIGHT = 0.99999    # a surface this square to the view is flat, a feature this parallel is seen straight on
@@ -31,8 +32,9 @@ def _axis(direction):
 class Side:
     """What one side shows. Lengths are millimetres; ``at`` positions count from the lower-left corner."""
 
-    def __init__(self, name, found, culled):
+    def __init__(self, name, found, culled, unit="mm"):
         mesh = found.mesh
+        self.unit = unit  # of what is reported and written; everything kept here is mm
         self.name, self.found, self.culled = name, found, culled
         self.forward, self.right, self.up = _basis(name)
         points = mesh.vertices @ np.column_stack([self.right, self.up, self.forward])
@@ -132,24 +134,26 @@ class Side:
         if self.sloped:
             result["sloped_or_curved"] = {"percent": self.sloped, "depth": self.sloped_depth}
         result["features"] = [item for _, item in self.features]
-        return result
+        return convert(result, self.unit)
 
     # ---- text
 
     def text(self):
         show = lambda values: ", ".join(f"{v:g}" for v in values)
-        lines = [f"{self.name.upper()}: {_number(self.width):g} wide ({_axis(self.right)}), {_number(self.height):g} high ({_axis(self.up)}); "
-                 f"its lower-left corner is model ({show(_numbers(self.corner))})"]
-        for level in self.levels:
+        facts = self.report()
+        lines = [f"{self.name.upper()}: {facts['size'][0]:g} wide ({_axis(self.right)}), {facts['size'][1]:g} high ({_axis(self.up)}); "
+                 f"its lower-left corner is model ({show(facts['corner'])})"]
+        for level in facts["levels"]:
             names = f" ({', '.join(level['faces'])})" if level["faces"] else ""
             lines.append(f"  flat at depth {level['depth']:g}{names}: within [{show(level['box'][:2])}] to [{show(level['box'][2:])}], "
                          f"{level['percent']:g}% of this side")
         if self.more_levels:
             lines.append(f"  and {self.more_levels} smaller flat levels")
         if self.sloped:
-            lines.append(f"  sloped or curved: {self.sloped:g}% of this side, depth {self.sloped_depth[0]:g} to {self.sloped_depth[1]:g}")
-        for f, item in self.features:
-            lines.append(f"  {f.name}: {_describe(f, item)} at [{show(item['at'])}]"
+            lines.append(f"  sloped or curved: {self.sloped:g}% of this side, depth "
+                         f"{' to '.join(f'{v:g}' for v in facts['sloped_or_curved']['depth'])}")
+        for f, item in zip([f for f, _ in self.features], facts["features"]):
+            lines.append(f"  {f.name}: {_describe(f, item, self.unit)} at [{show(item['at'])}]"
                          + (f", starts at depth {item['starts']:g}" if item["starts"] else "") + f"; model ({show(item['model'])})")
         if not self.features:
             lines.append("  no holes or bosses recognised here")
@@ -159,12 +163,12 @@ class Side:
         """The side as characters: a digit is a flat level, ~ sloped or curved, . nothing there."""
         cell = max(self.width/columns, self.height/80, 1e-9)
         columns, rows = max(round(self.width/cell), 1), max(round(self.height/(2*cell)), 1)  # characters are twice as high as wide
-        raster, digits = self.raster, "0123456789abcdef"
+        raster, symbols = self.raster, "0123456789abcdef"
         x = (((np.arange(columns) + 0.5)*self.width/columns)*raster.scale + 1).astype(int)
         y = (((np.arange(rows) + 0.5)*self.height/rows)*raster.scale + 1).astype(int)
         faces = raster.face[np.ix_(np.clip(y, 0, raster.height - 1), np.clip(x, 0, raster.width - 1))]
-        grid = [["." if face < 0 else digits[self.level_of[face]] if self.level_of[face] >= 0 else "~" for face in row] for row in faces]
-        legend = [f"{digits[i]} = depth {level['depth']:g}" for i, level in enumerate(self.levels)]
+        grid = [["." if face < 0 else symbols[self.level_of[face]] if self.level_of[face] >= 0 else "~" for face in row] for row in faces]
+        legend = [f"{symbols[i]} = depth {shown(level['depth'], self.unit):g}" for i, level in enumerate(self.levels)]
         for (f, item), letter in zip(self.features, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"):
             column = min(int(item["at"][0]/self.width*columns), columns - 1)
             row = min(int((1 - item["at"][1]/self.height)*rows), rows - 1)
@@ -212,13 +216,13 @@ class Side:
         return np.unique(np.round(lines, 3), axis=0)
 
 
-def _describe(f, item):
+def _describe(f, item, unit):
     if "diameter" in item:
-        size = f"{item['diameter']:g} mm"
+        size = f"{item['diameter']:g} {unit}"
     elif "across_flats" in item:
-        size = f"{item['across_flats']:g} mm across flats"
+        size = f"{item['across_flats']:g} {unit} across flats"
     else:
-        size = f"{item['size'][0]:g} x {item['size'][1]:g} mm"
+        size = f"{item['size'][0]:g} x {item['size'][1]:g} {unit}"
     if f.kind == "boss":
         return f"{size} boss, {item['height']:g} high"
     return f"{size} {f.kind}, " + (f"through ({item['depth']:g})" if item["through"] else f"{item['depth']:g} deep")
@@ -227,15 +231,15 @@ def _describe(f, item):
 class Views:
     """The chosen sides of a mesh and what none of them shows."""
 
-    def __init__(self, mesh, sides=SIDES, found=None):
+    def __init__(self, mesh, sides=SIDES, found=None, unit="mm"):
         unknown = [side for side in sides if side not in SIDES]
         if unknown:
             raise CADError(f"Unknown side {unknown[0]!r}", hint=f"sides: {', '.join(SIDES)}")
         if len(mesh.faces) == 0:
             raise CADError("Nothing to show: the mesh has no faces")
-        self.mesh, self.found = mesh, found or detect(mesh)
+        self.mesh, self.found, self.unit = mesh, found or detect(mesh), unit
         culled = bool(mesh.is_watertight and mesh.is_winding_consistent)
-        self.sides = [Side(name, self.found, culled) for name in sides]
+        self.sides = [Side(name, self.found, culled, unit) for name in sides]
         seen = {f.name for side in self.sides for f, _ in side.features}
         self.tilted = [f.name for f in self.found.features if np.abs(f.axis).max() < STRAIGHT]
         self.hidden = [f.name for f in self.found.features if f.name not in seen and f.name not in self.tilted]
@@ -243,7 +247,7 @@ class Views:
 
     def report(self, columns=0):
         sides = [{**side.report(), **({"map": side.map(columns).split("\n")} if columns else {})} for side in self.sides]
-        result = {"size": _numbers(self.mesh.extents), "sides": sides}
+        result = {"size": [shown(v, self.unit) for v in self.mesh.extents], "sides": sides}
         if self.tilted:
             result["tilted"] = self.tilted
         if self.hidden:
@@ -251,8 +255,8 @@ class Views:
         return result
 
     def text(self, label, columns=0):
-        x, y, z = _numbers(self.mesh.extents)
-        lines = [f"{label}: {x:g} x {y:g} x {z:g} mm (X, Y, Z).",
+        x, y, z = (shown(v, self.unit) for v in self.mesh.extents)
+        lines = [f"{label}: {x:g} x {y:g} x {z:g} {self.unit} (X, Y, Z).",
                  "Positions are [from left, from bottom] of the side as you look at it. Depth is measured inwards from that side.",
                  "To change something, use its name (cdcad modify), not these positions; model (X, Y, Z) is where it is in the file."]
         for side in self.sides:
@@ -280,8 +284,8 @@ class Views:
                 _draw(canvas, side, left + (width - side.width)/2, top + (height + side.height)/2, letter)
                 left += width
             top += height
-        x, y, z = np.round(self.mesh.extents, 2)
-        canvas.text(letter, top + letter, f"{title}   {x:g} x {y:g} x {z:g} mm (X, Y, Z)   depths and positions in mm, from each side's lower-left corner",
+        x, y, z = (_short(v, self.unit) for v in self.mesh.extents)
+        canvas.text(letter, top + letter, f"{title}   {x} x {y} x {z} {self.unit} (X, Y, Z)   depths and positions from each side's lower-left corner",
                     GREY, "start")
         return canvas.finish()
 
@@ -289,20 +293,22 @@ class Views:
 GREY, BLUE, RED = (96, 96, 100), (40, 90, 170), (176, 40, 36)
 
 
-def _short(value):
-    return f"{round(float(value), 2):g}"
+def _short(value, unit):
+    """A length for a drawing: to about 0.01 mm, in ``unit``."""
+    return f"{round(float(value)/UNITS[unit], max(round(2 + math.log10(UNITS[unit])), 0)):g}"
 
 
 def _draw(canvas, side, left, bottom, letter):
     """One side with its lower-left corner at (left, bottom) on the sheet, whose y points down."""
     canvas.side(side, left, bottom)
+    write = lambda value: _short(value, side.unit)
     at = lambda x, y: (left + x, bottom - y)
     canvas.text(left + side.width/2, bottom - side.height - 4.2*letter, side.name, INK, "middle", 1.4)
     # Positions of the features along the lower and left edge, then the overall size.
     for horizontal, length in ((True, side.width), (False, side.height)):
-        ticks, last = sorted({round(item["at"][0 if horizontal else 1], 2) for _, item in side.features}), -np.inf
+        ticks, last = sorted({round(item["at"][0 if horizontal else 1], 4) for _, item in side.features}), -np.inf
         for value in ticks:
-            word = _short(value)
+            word = write(value)
             room = len(word)*0.62*letter if horizontal else 1.1*letter
             a, b = (at(value, 0), at(value, -0.8*letter)) if horizontal else (at(0, value), at(-0.8*letter, value))
             canvas.line(*a, *b, BLUE)
@@ -320,9 +326,9 @@ def _draw(canvas, side, left, bottom, letter):
             d = 0.35*letter
             canvas.line(*(end[0], end[1] - d, end[0], end[1] + d) if horizontal else (end[0] - d, end[1], end[0] + d, end[1]), INK)
         if horizontal:
-            canvas.text((a[0] + b[0])/2, a[1] + 0.9*letter, f"{_short(length)} ({_axis(side.right)})", INK, "middle")
+            canvas.text((a[0] + b[0])/2, a[1] + 0.9*letter, f"{write(length)} ({_axis(side.right)})", INK, "middle")
         else:
-            canvas.text(a[0] - 0.4*letter, b[1] - 0.9*letter, f"{_short(length)} ({_axis(side.up)})", INK, "start")
+            canvas.text(a[0] - 0.4*letter, b[1] - 0.9*letter, f"{write(length)} ({_axis(side.up)})", INK, "start")
     taken = []
 
     def place(x, y, word, colour, choices):
@@ -342,10 +348,10 @@ def _draw(canvas, side, left, bottom, letter):
         taken.append((x - d, y - d, x + d, y + d))
     for f, item in sorted(side.features, key=lambda pair: pair[0].diameter or max(pair[1]["size"])):
         x, y = at(*item["at"])
-        size = f"\u2300{_short(item['diameter'])}" if "diameter" in item else f"\u2b21{_short(item['across_flats'])}" \
-            if "across_flats" in item else "x".join(map(_short, item["size"]))
-        word = f"{f.name} {size}" + (f" +{_short(item['height'])}" if f.kind == "boss" else
-                                     " thru" if item["through"] else f" \u2193{_short(item['depth'])}")
+        size = f"\u2300{write(item['diameter'])}" if "diameter" in item else f"\u2b21{write(item['across_flats'])}" \
+            if "across_flats" in item else "x".join(map(write, item["size"]))
+        word = f"{f.name} {size}" + (f" +{write(item['height'])}" if f.kind == "boss" else
+                                     " thru" if item["through"] else f" \u2193{write(item['depth'])}")
         away, width = (item.get("diameter") or 0)/2 + 0.3*letter, len(word)*0.6*letter
         place(x, y, word, RED, [(away, 0), (-away - width, 0), (-width/2, -away - 0.6*letter), (-width/2, away + 0.6*letter)]
               + [(away, k*1.25*letter) for k in (-1, 1, -2, 2, -3, 3)])
@@ -356,7 +362,7 @@ def _draw(canvas, side, left, bottom, letter):
             continue
         shown = side.raster.solid & (side.level_of[side.raster.face] == number)
         inside = distance_transform_edt(np.pad(shown, 1))[1:-1, 1:-1]
-        word = f"depth {_short(level['depth'])}"
+        word = f"depth {write(level['depth'])}"
         half = 0.3*len(word)*letter
         step = max(int(letter*scale/2), 1)
         rows, columns = np.nonzero(shown[::step, ::step])

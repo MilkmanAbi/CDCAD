@@ -12,10 +12,18 @@
     },
     "units": {
       "enum": [
+        "um",
         "mm",
         "cm",
+        "dm",
         "m",
-        "in"
+        "km",
+        "mil",
+        "in",
+        "ft",
+        "yd",
+        "pt",
+        "pc"
       ]
     },
     "params": {
@@ -27,7 +35,7 @@
           },
           {
             "type": "string",
-            "pattern": "^="
+            "pattern": "^(=|[-+]?[0-9.])"
           }
         ]
       }
@@ -82,7 +90,7 @@
                 },
                 {
                   "type": "string",
-                  "pattern": "^="
+                  "pattern": "^(=|[-+]?[0-9.])"
                 }
               ]
             }

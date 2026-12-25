@@ -522,9 +522,10 @@ CHECK = {"type": "object", "additionalProperties": False, "required": ["solid"],
 
 RECIPE_FIELDS = {
     "version": "Always 1",
-    "units": "mm (default), cm, m or in: the unit of every length in the recipe; exports are always mm",
+    "units": "Unit of every plain length in the recipe: um, mm (default), cm, dm, m, km, mil, in, ft, yd, pt or pc. A size may name its own, "
+             "as in \"=2in + 3mm\". Exports are always mm",
     "description": "Free text about the recipe",
-    "params": "Named numbers or =expressions; any string value starting with = elsewhere is arithmetic on them",
+    "params": "Named numbers, sizes such as \"3/8in\", or =expressions; any string value starting with = elsewhere is arithmetic on them",
     "density": "Material density in g/cm^3 (PLA 1.24, PETG 1.27, ABS 1.04, aluminium 2.70); reports add mass_g",
     "profiles": "Named 2D regions",
     "solids": "Named solids",
