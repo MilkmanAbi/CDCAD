@@ -176,6 +176,18 @@ things, and the flat faces, holes and round bosses with their sizes and distance
 on z = 0 without the table. For an exact part, take the measured sizes, round them to what was meant, and write a recipe; use the
 solid itself for organic shapes or as something to compare with. `not_scanned` lists the areas the scanner never saw.
 
+## Check against what was asked
+
+Write the requirements down as a spec before you model or edit, and let `cdcad check part.stl spec.json` compare:
+
+    {"tolerance": 0.1, "size": [120, 70, null], "wall": {"min": 1.2}, "pieces": 1, "fits": [220, 220, 250],
+     "features": [{"name": "bolt holes", "kind": "hole", "diameter": 9, "axis": "z", "at": [[-48, -24], [48, -24]]}],
+     "matches": {"file": "scan.ply", "within": 0.3, "align": true}}
+
+Every line is pass, fail or "not measured", with the measured value. The exit code is 0 only when all pass. Before editing an
+existing part, `cdcad check part.stl --make spec.json` writes down how it is now; change the lines your edit should change and check
+the result against it. `cdcad check part.stl --against scan.ply --align` compares with a scan or another model.
+
 ## To the printer
 `cdcad slice part.stl -o part.gcode --settings project.3mf --image p.png` slices with the OrcaSlicer, Bambu Studio
 or PrusaSlicer on this computer, using the printer and presets of a project saved there. Without one, `--bed 220 220 250

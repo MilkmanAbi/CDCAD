@@ -118,4 +118,7 @@ def scan(args):
         result["shapes"], result["distances"] = describe_shapes(shapes, part.points, part.normals, details["spacing"])
     if notes:
         result["notes"] = notes
+    if args.units != "mm":
+        for shape in result.get("shapes", []):
+            shape.pop("on", None)  # says a place in mm, which "offset" gives in the asked unit
     return convert(result, args.units)
