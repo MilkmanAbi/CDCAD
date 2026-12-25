@@ -22,6 +22,7 @@ from pathlib import Path
 
 from ._common import CADError, UNITS, suggest
 from .catalog import OPS
+from .units import canonical
 
 
 class Expr:
@@ -234,8 +235,7 @@ class Recipe:
     them; ``build``, ``mesh``, ``render`` and ``save`` use it."""
 
     def __init__(self, units="mm", params=None, description=None, density=None):
-        if units not in UNITS:
-            raise CADError(f"Unknown units {units!r}", hint=f"use one of {', '.join(UNITS)}")
+        units = canonical(units)
         self.data = {"version": 1, "units": units, "params": {}, "profiles": {}, "solids": {}, "exports": []}
         if description:
             self.data["description"] = description

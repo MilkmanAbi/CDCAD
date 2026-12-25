@@ -42,6 +42,7 @@ def _resolve(recipe_text, params=None):
     """(resolved recipe, resolution info) of recipe text, with parameter values overridden."""
     from .graph import validate_graph
     from .recipe import resolve_details
+    from .units import is_size
     if not isinstance(recipe_text, str) or not recipe_text.strip():
         raise CADError("The recipe is empty", hint="write a recipe, or open an example")
     try:
@@ -50,8 +51,8 @@ def _resolve(recipe_text, params=None):
         raise CADError(f"The recipe is not valid JSON: {exc.msg} at line {exc.lineno}, column {exc.colno}")
     overrides = {}
     for name, value in (params or {}).items():
-        if not isinstance(value, (int, float)) or isinstance(value, bool):
-            raise CADError(f"Parameter {name} must be a number")
+        if not is_size(value) and (not isinstance(value, (int, float)) or isinstance(value, bool)):
+            raise CADError(f"Parameter {name} must be a number or a size such as 3/8in")
         overrides[name] = value
     recipe, info = resolve_details(raw, overrides or None)
     validate_graph(recipe)
@@ -103,7 +104,7 @@ def api_render(body):
         raise CADError("size must be between 64 and 2048 pixels")
     mesh = Engine(recipe, _base(body.get("base_dir"))).get("solids", name).copy()
     mesh.apply_scale(UNITS[recipe.get("units", "mm")])
-    png = render_png(mesh, view, size, title=name)
+    png = render_png(mesh, view, size, title=name, unit=recipe.get("units", "mm"))
     return {"ok": True, "png": base64.b64encode(png).decode("ascii"), "faces": len(mesh.faces),
             "extents": mesh.extents.tolist(), "subject": name, "units": "mm"}
 
@@ -118,7 +119,7 @@ API = {
         {"method": "GET", "path": "/api/examples", "returns": {"examples": "file names of the bundled recipes"}},
         {"method": "GET", "path": "/api/example?name=NAME", "returns": {"name": "str", "recipe": "recipe JSON text"}},
         {"method": "POST", "path": "/api/validate",
-         "request": {"recipe": "recipe JSON text", "params": "optional {name: number} overrides"},
+         "request": {"recipe": "recipe JSON text", "params": "optional {name: number or size such as 3/8in} overrides"},
          "returns": {"warnings": "list", "params": "resolved parameters", "exports": "exported solid names"}},
         {"method": "POST", "path": "/api/build",
          "request": {"recipe": "recipe JSON text", "params": "optional overrides", "base_dir": "folder for source files"},
@@ -365,8 +366,8 @@ function recipeText() { return $("recipe").value; }
 function collectParams() {
   const out = {};
   for (const name of Object.keys(params)) {
-    const value = parseFloat(document.querySelector('[data-param="' + name + '"]').value);
-    if (!Number.isNaN(value)) out[name] = value;
+    const text = document.querySelector('[data-param="' + name + '"]').value.trim();
+    if (text) out[name] = isFinite(Number(text)) ? Number(text) : text;  // the server reads sizes such as 3/8in
   }
   return out;
 }
@@ -380,7 +381,7 @@ function renderParams(values) {
     const label = document.createElement("label"); label.className = "param";
     label.textContent = name;
     const input = document.createElement("input");
-    input.type = "number"; input.step = "any"; input.value = params[name]; input.dataset.param = name;
+    input.type = "text"; input.title = "A number in the recipe's unit, or a size such as 3/8in"; input.value = params[name]; input.dataset.param = name;
     label.appendChild(input); box.appendChild(label);
   }
 }

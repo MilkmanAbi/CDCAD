@@ -11,7 +11,7 @@ import os
 import sys
 import tempfile
 
-from ._common import VERSION, CADError, error_report
+from ._common import UNITS, VERSION, CADError, error_report
 from .catalog import FEATURE_EDIT
 
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
@@ -27,6 +27,7 @@ RECIPE_INPUT = {
 
 BOX = {"type": "array", "items": {"type": "number"}, "minItems": 6, "maxItems": 6}
 
+UNIT = {"type": "string", "enum": list(UNITS), "description": "Unit of the numbers you give and get (default mm; files stay in mm)"}
 PART = {"type": "string", "description": "Only this part of a 3MF or STEP file with several (cdcad_inspect lists them)"}
 
 TOOLS = [
@@ -54,7 +55,7 @@ TOOLS = [
      "description": "A PNG picture of a recipe solid (built in memory) or of a mesh file: iso, front, top and right "
                     "views by default. Use it to see what a recipe makes.",
      "inputSchema": {"type": "object", "properties": {
-         **RECIPE_INPUT, "mesh": {"type": "string", "description": "A mesh file to draw instead of a recipe"}, "part": PART,
+         **RECIPE_INPUT, "mesh": {"type": "string", "description": "A mesh file to draw instead of a recipe"}, "part": PART, "units": UNIT,
          "solid": {"type": "string", "description": "Recipe solid (default: the first export)"},
          "view": {"type": "string", "enum": ["grid", "sides", "iso", "front", "back", "left", "right", "top", "bottom"]},
          "cut": {"type": "string", "description": "Cut open at x, y or z (the middle, or e.g. z=4.5) to see inside"},
@@ -64,19 +65,19 @@ TOOLS = [
      "description": "Topology and measurements of an STL/3MF/OBJ/PLY/OFF/GLB file in mm; density (g/cm^3) adds "
                     "mass, bed [x, y, z] reports printer fit.",
      "inputSchema": {"type": "object", "required": ["path"], "properties": {
-         "path": {"type": "string"}, "part": PART, "density": {"type": "number", "exclusiveMinimum": 0},
+         "path": {"type": "string"}, "part": PART, "units": UNIT, "density": {"type": "number", "exclusiveMinimum": 0},
          "bed": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}}}},
     {"name": "cdcad_features", "title": "Find the features of a model",
      "description": "Holes, hexes, slots, pockets, bosses and flat faces of a mesh file or recipe, each with a name, size, "
                     "position, axis, depth and whether it goes through. Start here when changing an existing model.",
      "inputSchema": {"type": "object", "required": ["path"], "properties": {
-         "path": {"type": "string", "description": "A mesh file, or a recipe .json"}, "part": PART, "solid": {"type": "string", "description": "Recipe solid (default: the first export)"}}}},
+         "path": {"type": "string", "description": "A mesh file, or a recipe .json"}, "part": PART, "units": UNIT, "solid": {"type": "string", "description": "Recipe solid (default: the first export)"}}}},
     {"name": "cdcad_views", "title": "The six sides as 2D drawings",
      "description": "Each side of a model seen straight on, in plain sentences: width, height, flat levels with their depth, and every "
                     "hole and boss with its size and position from the lower-left corner. The easiest way to understand a part's "
                     "shape and dimensions. Names match cdcad_modify.",
      "inputSchema": {"type": "object", "required": ["path"], "properties": {
-         "path": {"type": "string", "description": "A mesh file, or a recipe .json"}, "part": PART,
+         "path": {"type": "string", "description": "A mesh file, or a recipe .json"}, "part": PART, "units": UNIT,
          "solid": {"type": "string", "description": "Recipe solid (default: the first export)"},
          "sides": {"type": "array", "items": {"type": "string", "enum": ["top", "front", "right", "bottom", "back", "left"]},
                    "description": "Default: all six"},
@@ -88,7 +89,7 @@ TOOLS = [
                     "holes. Writes a new file and reports what changed. Names come from cdcad_features and refer to the input.",
      "inputSchema": {"type": "object", "required": ["path", "output"], "properties": {
          "path": {"type": "string", "description": "A mesh file, or a recipe .json"},
-         "part": {**PART, "description": "Edit only this part of the file; the others are kept"},
+         "part": {**PART, "description": "Edit only this part of the file; the others are kept"}, "units": UNIT,
          "output": {"type": "string", "description": "File to write (.stl, .3mf, ...)"},
          "edits": {"type": "array", "items": FEATURE_EDIT},
          "stretch": {"type": "object", "required": ["axis", "at", "by"], "properties": {
@@ -99,8 +100,18 @@ TOOLS = [
      "description": "Volume added and removed, where, and which features changed, with a picture (green added, red removed). "
                     "Use it to check that an edit did what was asked and nothing else.",
      "inputSchema": {"type": "object", "required": ["before", "after"], "properties": {
-         "before": {"type": "string", "description": "A mesh file, or a recipe .json"}, "after": {"type": "string", "description": "A mesh file, or a recipe .json"}, "part": PART, "within": {**BOX, "description": "Fail if anything outside this box changed"},
+         "before": {"type": "string", "description": "A mesh file, or a recipe .json"}, "after": {"type": "string", "description": "A mesh file, or a recipe .json"}, "part": PART, "units": UNIT, "within": {**BOX, "description": "Fail if anything outside this box changed"},
          "tolerance": {"type": "number", "exclusiveMinimum": 0}, "image": {"type": "boolean", "description": "Default true"}}}},
+    {"name": "cdcad_units", "title": "Convert and correct units",
+     "description": "Convert a size (size \"3/8in\", optionally to one unit), or show how big a model file is if its numbers are "
+                    "each unit (path), or correct a file made in the wrong unit (path, from, output).",
+     "inputSchema": {"type": "object", "properties": {
+         "size": {"type": "string", "description": "A size with its unit: 2in, 3/8in, 5mm"},
+         "path": {"type": "string", "description": "A model file or recipe .json, instead of size"},
+         "to": {"type": "string", "enum": list(UNITS), "description": "Unit for the size, or for the numbers written to an STL/OBJ/PLY/OFF/GLB"},
+         "from": {"type": "string", "enum": list(UNITS), "description": "What the file's numbers were really meant in"},
+         "output": {"type": "string", "description": "File to write"},
+         "force": {"type": "boolean", "description": "Replace an existing file"}}}},
     {"name": "cdcad_cli", "title": "Run any cdcad command",
      "description": "Run a cdcad command line (without the program name), e.g. [\"project\", \"build\", \"demo\"]. "
                     "stdin supplies input for arguments given as -.",
@@ -110,7 +121,8 @@ TOOLS = [
 
 
 def _part(arguments):
-    return ["--part", str(arguments["part"])] if arguments.get("part") else []
+    """The options that every tool for existing models shares."""
+    return [text for key in ("part", "units") if arguments.get(key) for text in (f"--{key}", str(arguments[key]))]
 
 
 def _recipe_args(arguments, argv):
@@ -167,6 +179,17 @@ class Server:
         if name == "cdcad_features":
             argv = ["features", str(arguments["path"]), *_part(arguments)]
             argv += ["--solid", str(arguments["solid"])] if arguments.get("solid") else []
+            return [{"type": "text", "text": json.dumps(self.run(argv))}]
+        if name == "cdcad_units":
+            if bool(arguments.get("size")) == bool(arguments.get("path")):
+                raise CADError("cdcad_units needs a size or a path")
+            if arguments.get("size"):
+                argv = ["units", str(arguments["size"]), *([str(arguments["to"])] if arguments.get("to") else [])]
+            else:
+                argv = ["units", str(arguments["path"])]
+                for key, option in (("from", "--from"), ("to", "--to"), ("output", "-o")):
+                    argv += [option, str(arguments[key])] if arguments.get(key) else []
+                argv += ["--force"] if arguments.get("force") else []
             return [{"type": "text", "text": json.dumps(self.run(argv))}]
         if name == "cdcad_views":
             return self.views(arguments)

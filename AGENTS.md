@@ -17,6 +17,8 @@ To understand a model, start with the cheapest thing that answers the question: 
 
 When the person already has a model, don't rebuild it. Run `cdcad features part.stl --image names.png` to get the names and sizes of its holes, bosses and faces, change those with `cdcad modify` (with `--within` around the place that may change), then run `cdcad diff old.stl new.stl --image diff.png`, look at the picture, and report the numbers. If a feature isn't listed, say so; cut or add material with a recipe that starts from `import`.
 
+Units: everything is mm unless told otherwise. Type the person's own numbers (`3/8in`, `--units in`) instead of converting them yourself. If a model's size looks absurd, run `cdcad units part.stl` and correct it with `--from`.
+
 Things that commonly go wrong:
 
 - Primitives (`box`, `cylinder`, `cone`, `sphere`, `torus`) are centred on the origin; `extrude` starts at z = 0. Translate deliberately.

@@ -2,6 +2,8 @@
 from pathlib import Path
 
 from .._common import CADError, atomic_bytes
+from ..units import convert
+from ._output import add_report_units
 from .docs import Text
 
 
@@ -13,12 +15,13 @@ def register(s):
     r.add_argument("input", help="Mesh file (.stl .3mf .obj .ply .off .glb, .step with the B-rep kernel) or recipe .json (- for stdin)")
     r.add_argument("-o", "--output", required=True, help="PNG file to write")
     r.add_argument("--view", default="grid", help="grid (iso, front, top, right), sides (all six), iso, front, back, left, right, top or bottom")
-    r.add_argument("--cut", metavar="AXIS[=MM]", help="Take away the nearer half at x, y or z (the middle, or a position such as z=4.5) and hatch the cut")
+    r.add_argument("--cut", metavar="AXIS[=MM]", help="Take away the nearer half at x, y or z (the middle, or a position such as z=4.5 or z=0.25in) and hatch the cut")
     r.add_argument("--size", type=int, default=900, help="Image width and height in pixels (default 900)")
     r.add_argument("--solid", help="Recipe solid to draw (default: the first export)")
     r.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="Override a recipe parameter")
     r.add_argument("--base-dir", help="Resolve recipe input paths here (default: the recipe's folder)")
     r.add_argument("--part", help="Draw only this part of a 3MF or STEP file with several")
+    add_report_units(r)
     r.add_argument("--labels", action="store_true", help="Write the names of the detected holes and bosses on the picture, or of the parts if the file has several")
     r.add_argument("--force", action="store_true", help="Replace an existing image")
 
@@ -33,6 +36,7 @@ def register(s):
                    help="Add each side as a map of characters, for readers that cannot see pictures (default 64 wide)")
     v.add_argument("-o", "--output", help="Also write a dimensioned drawing: .svg (true size) or .png")
     v.add_argument("--size", type=int, default=1400, help="Longest side of the PNG in pixels (default 1400)")
+    add_report_units(v)
     v.add_argument("--part", help="Only this part of a 3MF or STEP file with several")
     v.add_argument("--solid", help="Recipe solid to use (default: the first export)")
     v.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="Override a recipe parameter")
@@ -94,11 +98,11 @@ def render(args):
     if args.labels and not parts:
         from ..features import detect
         labels = [(f.name, f.middle) for f in detect(mesh).features]
-    data = render_png(mesh, args.view, args.size, title=label, labels=labels, cut=args.cut, parts=parts if args.labels else (),
+    data = render_png(mesh, args.view, args.size, title=label, labels=labels, cut=args.cut, unit=args.units, parts=parts if args.labels else (),
                       colours=part_colours(parts) if parts else None)
     atomic_bytes(output, data)
-    return with_notes({"ok": True, "path": str(output), "view": args.view, "size": args.size, "subject": label,
-                       "faces": len(mesh.faces), "extents": mesh.extents.tolist(), "units": "mm"}, mesh)
+    return with_notes(convert({"ok": True, "path": str(output), "view": args.view, "size": args.size, "subject": label,
+                       "faces": len(mesh.faces), "extents": mesh.extents.tolist(), "units": "mm"}, args.units), mesh)
 
 
 def views(args):
@@ -115,13 +119,13 @@ def views(args):
         raise CADError("--size must be between 200 and 6000 pixels")
     mesh, label = load_subject(args.input, args.solid, args.set, args.base_dir, args.part)
     note_naming(mesh)
-    shown = Views(mesh, list(dict.fromkeys(args.side)) if args.side else SIDES)
+    shown = Views(mesh, list(dict.fromkeys(args.side)) if args.side else SIDES, unit=args.units)
     if output:
         atomic_bytes(output, shown.drawing(output.suffix.lower()[1:], args.size, label))
     if args.text:
         remarks = "".join(f"Note: {note}\n" for note in mesh.notes)
         return Text(shown.text(label, args.map) + remarks + (f"Drawing: {output}\n" if output else ""))
-    result = {"ok": True, "units": "mm", "subject": label, **shown.report(args.map)}
+    result = {"ok": True, "units": args.units, "subject": label, **shown.report(args.map)}
     if output:
         result["path"] = str(output)
     return with_notes(result, mesh)

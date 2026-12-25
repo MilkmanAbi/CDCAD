@@ -3,16 +3,18 @@ import os
 import re
 from pathlib import Path
 
-from .._common import CADError, atomic_bytes, json_bytes
-from ._output import add_output
+from .._common import CADError, UNITS, atomic_bytes, json_bytes
+from ..units import convert, length, millimetres, parse, shown, unit_name
+from ._output import add_output, add_report_units
 from .view import load_subject, note_naming, with_notes
 
 EDIT_HELP = ("What to change, repeatable: 'hole1 diameter=5', 'hole1,hole2 remove', 'hole:3.2 diameter=4' (every 3.2 mm hole), "
              "'hole1 move=5,0,0', 'hole2 depth=8', 'boss1 height=12', 'top offset=2', '@10,5,0 diameter=4' (the one nearest "
-             "to a point), or the same as a JSON object")
+             "to a point), or the same as a JSON object. Sizes may carry a unit: 'hole1 diameter=3/8in'")
 
 
 def _subject_options(parser):
+    add_report_units(parser)
     parser.add_argument("--part", help="Only this part of a 3MF or STEP file with several (cdcad inspect lists them)")
     parser.add_argument("--solid", help="Recipe solid to use (default: the first export)")
     parser.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="Override a recipe parameter")
@@ -37,7 +39,7 @@ def register(s):
     m.add_argument("--edit", action="append", default=[], metavar="EDIT", help=EDIT_HELP)
     m.add_argument("--stretch", nargs=3, metavar=("AXIS", "AT", "BY"),
                    help="Afterwards lengthen the part by BY at the plane AXIS=AT, without distorting either side")
-    m.add_argument("--within", nargs=6, type=float, metavar=("X0", "Y0", "Z0", "X1", "Y1", "Z1"),
+    m.add_argument("--within", nargs=6, type=length, metavar=("X0", "Y0", "Z0", "X1", "Y1", "Z1"),
                    help="Fail, writing nothing, when anything outside this box changed")
     _subject_options(m)
     add_output(m)
@@ -47,9 +49,10 @@ def register(s):
     d.set_defaults(handler=diff)
     d.add_argument("before")
     d.add_argument("after")
+    add_report_units(d)
     d.add_argument("--part", help="Compare only this part of files with several")
-    d.add_argument("--tolerance", type=float, default=0.01, help="Ignore differences thinner than this (mm, default 0.01)")
-    d.add_argument("--within", nargs=6, type=float, metavar=("X0", "Y0", "Z0", "X1", "Y1", "Z1"),
+    d.add_argument("--tolerance", type=length, default=length("0.01mm"), help="Ignore differences thinner than this (mm, default 0.01)")
+    d.add_argument("--within", nargs=6, type=length, metavar=("X0", "Y0", "Z0", "X1", "Y1", "Z1"),
                    help="Fail when anything outside this box changed")
     d.add_argument("--image", help="Also write a PNG: green was added, red was removed")
     d.add_argument("--view", default="grid", help="View of the picture (see cdcad render)")
@@ -60,6 +63,7 @@ def register(s):
                                  "the same shape.")
     a.set_defaults(handler=adopt)
     a.add_argument("input", help="Mesh file")
+    a.add_argument("--units", type=unit_name, metavar="UNIT", default="mm", help="Unit of the recipe and its parameters (default mm)")
     a.add_argument("--part", help="Only this part of a 3MF or STEP file with several")
     a.add_argument("-o", "--output", required=True, help="Recipe .json to write")
     a.add_argument("--force", action="store_true", help="Replace an existing recipe")
@@ -71,14 +75,14 @@ def register(s):
     t.add_argument("input", help="PNG, JPEG or other picture")
     t.add_argument("-o", "--output", required=True, help="outline.svg, recipe.json, or a model such as part.stl")
     t.add_argument("--sheet", help="The object lies on this sheet: a4, a3, a5, letter, card, or WIDTHxHEIGHT in mm")
-    t.add_argument("--width", type=float, help="Real width in mm")
-    t.add_argument("--height", type=float, help="Real height in mm")
+    t.add_argument("--width", type=length, help="Real width in mm, or with a unit: 3.5in")
+    t.add_argument("--height", type=length, help="Real height, like --width")
     t.add_argument("--dpi", type=float, help="Resolution of a scan")
     t.add_argument("--corners", nargs=8, type=float, metavar=("X", "Y")*4, help="The sheet's corners in pixels, if they are not found")
-    t.add_argument("--thickness", type=float, default=3, help="Height of the solid in mm (default 3)")
+    t.add_argument("--thickness", type=length, default=3, help="Height of the solid in mm (default 3)")
     t.add_argument("--threshold", type=float, help="Brightness between object and background, 0 to 1 (default: automatic)")
     t.add_argument("--min-area", type=float, help="Ignore specks smaller than this (mm^2)")
-    t.add_argument("--offset", type=float, default=0, help="Grow (or shrink) the outline by this much (mm)")
+    t.add_argument("--offset", type=length, default=0, help="Grow (or shrink) the outline by this much (mm)")
     t.add_argument("--invert", action="store_true", help="Trace the background's side instead")
     t.add_argument("--largest", action="store_true", help="Keep only the largest piece")
     t.add_argument("--no-holes", action="store_true", help="Fill the holes")
@@ -104,8 +108,9 @@ def features(args):
     note_naming(mesh)
     result = {"ok": True, "units": "mm", "subject": label, "extents": mesh.extents.tolist(), "bounds": mesh.bounds.tolist(),
               **found.report(max(args.faces, 0))}
+    result = convert(result, args.units)
     if image:
-        atomic_bytes(image, render_png(mesh, title=label, labels=[(f.name, f.middle) for f in found.features]))
+        atomic_bytes(image, render_png(mesh, title=label, labels=[(f.name, f.middle) for f in found.features], unit=args.units))
         result["image"] = str(image)
     return with_notes(result, mesh)
 
@@ -113,20 +118,44 @@ def features(args):
 VECTORS, FLAGS = ("move", "to"), ("remove",)
 
 
-def parse_edit(text):
-    """An edit object from JSON or from the short form 'hole1 diameter=5'."""
+def _join_sizes(text):
+    """The words of an edit, with 'diameter=3/8 in' and 'diameter=1 3/8 in' kept as one word."""
+    words = []
+    for word in text.split():
+        if words and "=" in words[-1] and "=" not in word and word not in FLAGS:
+            words[-1] += " " + word
+        else:
+            words.append(word)
+    return words
+
+
+def _edit_lengths(value, unit):
+    """A JSON edit with its lengths in mm. Names, kinds and axes are text and stay."""
+    if isinstance(value, dict):
+        return {k: v if k in ("feature", "kind", "axis", "note") else _edit_lengths(v, unit) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_edit_lengths(v, unit) for v in value]
+    if isinstance(value, str) and not value.startswith("="):
+        return parse(value, unit)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value*UNITS[unit]
+    return value
+
+
+def parse_edit(text, unit="mm"):
+    """An edit object in mm from JSON or from the short form 'hole1 diameter=5'. Plain numbers are in ``unit``."""
     from .._common import parse_json
     if text.lstrip().startswith("{"):
-        return parse_json(text, "--edit")
-    words = text.split()
+        return _edit_lengths(parse_json(text, "--edit"), unit)
+    words = _join_sizes(text)
     if len(words) < 2:
         raise CADError(f"--edit {text!r} needs a feature and a change", hint="for example: hole1 diameter=5")
     who, edit = words[0], {}
 
     def numbers(value, count):
         try:
-            values = [float(v) for v in value.split(",")]
-        except ValueError:
+            values = [parse(v, unit) for v in value.split(",")]
+        except CADError:
             values = []
         if len(values) != count:
             raise CADError(f"--edit {text!r}: {value!r} should be {'a number' if count == 1 else 'X,Y,Z'}")
@@ -162,12 +191,12 @@ def modify(args):
     solids = {"source": {"op": "box", "size": [1, 1, 1]}}
     last = "source"
     if args.edit:
-        solids["edited"] = {"op": "modify", "input": last, "edits": [parse_edit(text) for text in args.edit]}
+        solids["edited"] = {"op": "modify", "input": last, "edits": [parse_edit(text, args.units) for text in args.edit]}
         last = "edited"
     if args.stretch:
         try:
-            at, by = map(float, args.stretch[1:])
-        except ValueError as exc:
+            at, by = (parse(v, args.units) for v in args.stretch[1:])
+        except CADError as exc:
             raise CADError("--stretch needs AXIS AT BY, for example --stretch x 0 10") from exc
         solids["stretched"] = {"op": "stretch", "input": last, "axis": args.stretch[0], "at": at, "by": by}
         last = "stretched"
@@ -191,7 +220,7 @@ def modify(args):
         after = work.stretch(after, node["axis"], node["at"], node["by"])
     comparison = Comparison(before, after)
     if args.within:
-        comparison.require_within(args.within)
+        comparison.require_within(millimetres(args.within, args.units))
     parts, whole, carried = None, after, []
     if args.part is not None:  # the other parts go along unchanged
         parts = [(name, after if name == args.part else mesh) for name, mesh in model.parts]
@@ -205,6 +234,7 @@ def modify(args):
     result = {"ok": True, "path": str(path), "units": "mm", "subject": label, **mesh_report(after),
               **({"part": args.part} if args.part is not None else {}),
               "changes": {k: changes[k] for k in ("identical", "volume", "changed_bounds", "region_count", "features")}}
+    result = convert(result, args.units)
     if notes:
         result["notes"] = notes
     return result
@@ -215,13 +245,14 @@ def diff(args):
     image = _target(args.image, args.force, (".png",)) if args.image else None
     before, first = load_subject(args.before, part=args.part)
     after, second = load_subject(args.after, part=args.part)
-    comparison = Comparison(before, after, args.tolerance)
+    comparison = Comparison(before, after, float(millimetres(args.tolerance, args.units)))
     result = {"ok": True, "units": "mm", "before": first, "after": second, **comparison.report()}
+    result = convert(result, args.units)
     if image:
         atomic_bytes(image, comparison.picture(args.view, title=f"{first} -> {second}"))
         result["image"] = str(image)
     if args.within:
-        comparison.require_within(args.within)
+        comparison.require_within(millimetres(args.within, args.units))
     return with_notes(result, before, after)
 
 
@@ -248,7 +279,7 @@ def adopt(args):
         else:
             groups.append([f])
     for group in groups:
-        size = round(group[0].diameter, 4)
+        size = shown(group[0].diameter, args.units)
         name = base = f"{group[0].kind}_{size:g}".replace(".", "_")
         while name in params:
             name = f"{base}_{sum(p.startswith(base) for p in params) + 1}"
@@ -259,7 +290,7 @@ def adopt(args):
         if face.name in ("top", "bottom", "left", "right", "front", "back"):
             params[f"{face.name}_offset"] = 0
             edits.append({"feature": face.name, "offset": f"={face.name}_offset"})
-    recipe = {"version": 1, "units": "mm", "params": params,
+    recipe = {"version": 1, "units": args.units, "params": params,
               "solids": {"source": {"op": "import", "path": _relative(source, output.parent), "units": "mm"}}}
     if args.part is not None:
         recipe["solids"]["source"]["part"] = args.part
@@ -268,7 +299,7 @@ def adopt(args):
     stem = re.sub(r"[^\w-]+", "-", source.stem).strip("-") or "part"
     recipe["exports"] = [{"solid": "part" if edits else "source", "path": f"{stem}-edited.stl"}]
     atomic_bytes(output, json_bytes(recipe))
-    return with_notes({"ok": True, "path": str(output), "params": params, "features": len(found.features),
+    return with_notes({"ok": True, "path": str(output), "units": args.units, "params": params, "features": len(found.features),
                        "next": f"change the params (or use --set NAME=VALUE), then cdcad build {output.name} --out-dir out"}, mesh)
 
 

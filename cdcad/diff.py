@@ -146,7 +146,7 @@ class Comparison:
             for piece in pieces:
                 b = np.asarray(piece.bounding_box())
                 if (b[:3] < low - slack).any() or (b[3:] > high + slack).any():
-                    outside.append(f"{piece.volume():.4g} mm^3 {change} in {b[:3].round(2).tolist()} to {b[3:].round(2).tolist()}")
+                    outside.append(f"{piece.volume():.4g} mm^3 {change} in {b[:3].round(2).tolist()} to {b[3:].round(2).tolist()} (mm)")
         if outside:
             raise CADError(f"{len(outside)} change(s) reach outside the allowed box: " + "; ".join(outside[:5]),
                            hint="the edit touched more than it should; look at cdcad diff --image")

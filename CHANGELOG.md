@@ -10,6 +10,7 @@ New:
 - `cdcad trace` and the `trace` profile: outlines from logos, scans, and photos of flat objects on a sheet of paper.
 - `import` reads STEP files with the B-rep kernel and keeps them exact.
 - Parts: `inspect` lists the named parts of a 3MF or STEP file. `--part NAME` (inspect, render, features, modify, diff, adopt) and `part` on `import` pick one; `modify --part` keeps the others. `split` uses the file's own parts.
+- Units: um, dm, km, mil, ft, yd, pt and pc besides mm, cm, m and in, with their long names. Lengths can carry a unit (`3/8in`, `"=2in + 3mm"`), `--units` sets what the commands for existing models read and report, and `cdcad units` converts sizes and corrects files made in the wrong unit. MCP tool `cdcad_units`.
 - `cdcad views`: the six sides of a model as flat drawings with measurements, as JSON, plain text, character maps, SVG or PNG. MCP tool `cdcad_views`.
 - `cdcad render --view sides` draws all six sides and `--cut` shows the inside. Files with several parts get a colour per part.
 - `cdcad render --labels` writes feature names on the picture. MCP tools `cdcad_features`, `cdcad_modify` and `cdcad_diff`.

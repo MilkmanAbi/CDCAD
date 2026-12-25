@@ -45,6 +45,8 @@ print(report["exports"][0]["volume"])
 
 Use `resolve_recipe(dictionary, overrides)` when constructing the recipe in memory. `build_recipe` accepts a resolved recipe and returns the same report as the CLI. `Engine(recipe, base=...)` provides access to named geometry with `get("solids", name)` (a `trimesh.Trimesh`) or `get("profiles", name)` (a Shapely geometry) in recipe units.
 
+`Recipe(units="in")` sets the unit of plain numbers; see [Units](REFERENCE.md#units) for the list. A parameter can be a size, `r.param("bore", "3/8in")`, and so can an expression: `"=2in + 3mm"`. `cdcad.units.parse("3/8in")` returns millimetres.
+
 ### The recipe builder
 
 `cdcad.Recipe` writes recipes with Python syntax and still produces plain JSON:

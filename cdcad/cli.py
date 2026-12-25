@@ -2,10 +2,11 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import sys
 
 from ._common import CADError, EXPORT_FORMATS, UNITS, VERSION, dependency_versions, error_report
-from .commands import docs, existing, mesh, model, project, recipe, view
+from .commands import docs, existing, mesh, model, project, recipe, units, view
 from .schema import PROFILE_OPS, SOLID_OPS
 
 
@@ -14,6 +15,7 @@ class ArgumentParser(argparse.ArgumentParser):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, allow_abbrev=False, **kwargs)
+        self._negative_number_matcher = re.compile(r"-\.?\d")  # -2in is a value, not an option
 
 
 def parser():
@@ -31,6 +33,7 @@ def parser():
     mesh.register(commands)
     existing.register(commands)
     view.register(commands)
+    units.register(commands)
     docs.register(commands)
     project_commands = project.add_parser(commands)
     discovery = commands.add_parser("capabilities", help="List commands, modeling operations, and supported formats")
@@ -58,7 +61,7 @@ def capabilities(args):
         "profiles": list(PROFILE_OPS), "solids": list(SOLID_OPS),
         "commands": list(args.command_choices), "project_commands": list(args.project_choices),
         "units": dict(UNITS), "export_formats": list(EXPORT_FORMATS),
-        "views": ["grid", *VIEWS], "functions": list(FUNCTIONS),
+        "views": ["grid", "sides", *VIEWS], "functions": list(FUNCTIONS),
         "dependencies": dependency_versions(), "brep_kernel": _brep_available(),
     }
 

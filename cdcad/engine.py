@@ -114,13 +114,18 @@ class Engine:
                         data = buffer.getvalue()
                     atomic_bytes(cache_file, data)
         except Exception as exc:
-            raise CADError(f"{kind}/{name} ({node['op']}): {exc}", hint=getattr(exc, "hint", None)) from exc
+            raise CADError(f"{kind}/{name} ({node['op']}): {exc}", hint=getattr(exc, "hint", None) or self._too_small_hint()) from exc
         self.memo[key] = value
         if content_key:
             self.content_memo[content_key] = value
         self.trace.append({"kind": kind, "name": name, "op": node["op"],
                            "cache_hit": hit, "seconds": round(time.perf_counter()-start, 6)})
         return value
+
+    def _too_small_hint(self):
+        if self.unit == "km":
+            return "in km a millimetre is 0.000001, too small to compute with; use units mm or m and write \"=2km\" for the long sizes"
+        return None
 
     def add_notes(self, notes):
         self.notes += [note for note in notes if note not in self.notes]
@@ -299,7 +304,11 @@ class Engine:
             factor = 25.4/96/UNITS[self.unit]
             geom = affinity.scale(geom, xfact=factor, yfact=factor, origin=(0, 0))
         elif op == "dxf":
-            geom = read_dxf(self.source(n["path"]), n)
+            # The drawing's numbers are in its own unit; the tolerance, like all others, in the recipe's.
+            factor = UNITS[n.get("units", self.unit)]/UNITS[self.unit]
+            geom = read_dxf(self.source(n["path"]), {**n, "tolerance": n.get("tolerance", .05)/factor})
+            if factor != 1:
+                geom = affinity.scale(geom, xfact=factor, yfact=factor, origin=(0, 0))
         elif op in ("union", "difference", "intersection"):
             shapes = [get(ref) for ref in n["inputs"]]
             geom = unary_union(shapes) if op == "union" else shapes[0]

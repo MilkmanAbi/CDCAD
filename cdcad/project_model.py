@@ -9,12 +9,14 @@ from ._common import CADError, UNITS, document_path, suggest
 from .graph import validate_graph
 from .recipe import expression, resolve_parameters, resolve_recipe
 from .schema import ANCHOR, BOOL, NUM, STR, array, validate_resolved, vector
+from .units import canonical
 
 
 NAME = {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"}
 RAW_NUMBER = {"oneOf": [NUM, {"type": "string", "pattern": "^="}]}
 RAW_V3 = vector(3, RAW_NUMBER)
-PARAMS = {"type": "object", "additionalProperties": RAW_NUMBER}
+# Parameters may also be sizes such as "2in"; resolve_parameters rejects other text.
+PARAMS = {"type": "object", "additionalProperties": {"oneOf": [NUM, {"type": "string", "pattern": "^(=|[-+]?[0-9.])"}]}}
 
 
 def obj(props, required=()):
@@ -88,13 +90,13 @@ def check_manifest(manifest):
         paths.add(key)
 
 
-def resolve_values(value, params):
+def resolve_values(value, params, unit="mm"):
     if isinstance(value, str) and value.startswith("="):
-        return expression(value[1:], params)
+        return expression(value[1:], params, unit)
     if isinstance(value, list):
-        return [resolve_values(v, params) for v in value]
+        return [resolve_values(v, params, unit) for v in value]
     if isinstance(value, dict):
-        return {k: resolve_values(v, params) for k, v in value.items()}
+        return {k: resolve_values(v, params, unit) for k, v in value.items()}
     return value
 
 
@@ -120,7 +122,7 @@ def compile_project(root, state, overrides=None):
                        hint=suggest(sorted(unknown)[0], known_params) or f"known parameters: {', '.join(sorted(known_params))}")
     globals_resolved = resolve_parameters(global_params, {
         name: value for name, value in overrides.items() if name in global_params
-    })
+    }, unit=m["units"])
     all_names = set(m["segments"]) | set(m["assemblies"])
     active_segments = {name for name, e in m["segments"].items()
                        if e.get("enabled", True) and m["layers"][e["layer"]].get("enabled", True)}
@@ -165,7 +167,7 @@ def compile_project(root, state, overrides=None):
         raw = copy.deepcopy(documents[name])
         if not isinstance(raw, dict):
             raise CADError(f"Segment {name} must contain a recipe object")
-        if raw.get("units", m["units"]) != m["units"]:
+        if canonical(raw.get("units", m["units"])) != m["units"]:
             raise CADError(f"Segment {name} units differ from project units")
         raw["units"] = m["units"]
         # Segment defaults < project settings < per-segment settings < CLI overrides.
@@ -194,13 +196,13 @@ def compile_project(root, state, overrides=None):
                     node["path"] = str((inside(root, entry["path"]).parent/document_path(node["path"])).resolve())
                 result[kind][prefix+local] = node
         placed = prefix+entry["solid"]
-        placement = resolve_values(entry.get("placement", {}), resolved["params"])
+        placement = resolve_values(entry.get("placement", {}), resolved["params"], m["units"])
         if placement:
             result["solids"][f"{prefix}$placed"] = {"op": "transform", "input": placed, **placement}
             placed = f"{prefix}$placed"
         final = {"op": "transform", "input": placed}
         if "attach" in entry:
-            a = resolve_values(entry["attach"], resolved["params"])
+            a = resolve_values(entry["attach"], resolved["params"], m["units"])
             if not active(a["target"]):
                 raise CADError(f"Attachment target is disabled: {a['target']}")
             final = {"op": "align", "input": placed, "target": ref_name(a["target"]),

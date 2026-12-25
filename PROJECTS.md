@@ -144,7 +144,7 @@ Responses contain `id`, `ok`, `result` (or `error`/`type`), and command seconds.
 
 ## Project units
 
-Set units when you create a blank project, for example `cdcad project init inch-fixture --units in`. Segments inherit the project units when their recipe omits `units`. Exports use millimeters.
+Set units when you create a blank project, for example `cdcad project init inch-fixture --units in`. Any [unit](REFERENCE.md#units) works, and an expression can name another: `"=5mm"`. Segments inherit the project units when their recipe omits `units`. Exports use millimeters.
 
 ## Revisions, editing and recovery
 

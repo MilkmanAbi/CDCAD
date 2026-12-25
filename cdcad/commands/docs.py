@@ -172,7 +172,10 @@ In a recipe the same is import, then modify and stretch, then any boolean. `cdca
 }
 
 ## Conventions
-- Lengths are in `units` (mm by default); exported files are always in mm.
+- Lengths are in `units` (mm by default; um cm dm m km mil in ft yd pt pc); exported files are always in mm.
+- A length may name its unit: params and options take "3/8in", expressions "=2in + 3mm". `--units in` on the
+  commands for existing models sets what you type and read. `cdcad units 3/8in mm` converts;
+  `cdcad units part.stl --from in -o fixed.stl` corrects a file made in the wrong unit.
 - Right-handed axes, Z up. Angles in node properties are degrees; inside expressions
   sin/cos/tan take radians (use radians(deg)).
 - box, cylinder, cone, sphere and torus are centred on the origin. extrude starts at z

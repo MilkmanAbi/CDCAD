@@ -190,7 +190,8 @@ op("profiles", "svg", "Filled shapes from an SVG file, in true size (96 px per i
 op("profiles", "dxf", "Closed contours from a DXF file (lines, arcs, circles, ellipses, splines, polylines at Z=0). "
    "Nested contours become holes. Layer names match regardless of case.",
    {"path": (STR, "DXF file, relative to the recipe")},
-   {"layers": (array(LITERAL), "Only these layers", None), "tolerance": (POS, "Curve flattening tolerance", 0.05)},
+   {"layers": (array(LITERAL), "Only these layers", None), "tolerance": (POS, "Curve flattening tolerance", 0.05),
+    "units": ({"enum": list(UNITS)}, "Unit of the drawing's numbers (default: the recipe's)", None)},
    ex({"p": {"op": "dxf", "path": "examples/drawing.dxf", "layers": ["OUTLINE"]}}, {"part": {"op": "extrude", "profile": "p", "height": 3}}),
    group="drawings")
 op("profiles", "trace", "Outline of what stands out in a picture: a logo, a scan, or a photo of a flat object lying on "
@@ -522,9 +523,10 @@ CHECK = {"type": "object", "additionalProperties": False, "required": ["solid"],
 
 RECIPE_FIELDS = {
     "version": "Always 1",
-    "units": "mm (default), cm, m or in: the unit of every length in the recipe; exports are always mm",
+    "units": "Unit of every plain length in the recipe: um, mm (default), cm, dm, m, km, mil, in, ft, yd, pt or pc. A size may name its own, "
+             "as in \"=2in + 3mm\". Exports are always mm",
     "description": "Free text about the recipe",
-    "params": "Named numbers or =expressions; any string value starting with = elsewhere is arithmetic on them",
+    "params": "Named numbers, sizes such as \"3/8in\", or =expressions; any string value starting with = elsewhere is arithmetic on them",
     "density": "Material density in g/cm^3 (PLA 1.24, PETG 1.27, ABS 1.04, aluminium 2.70); reports add mass_g",
     "profiles": "Named 2D regions",
     "solids": "Named solids",
