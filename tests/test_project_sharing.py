@@ -32,10 +32,12 @@ def root(tmp_path):
 
 
 EDITS = """
-import sys
+import pathlib, sys, time
 from cdcad import project_store as s
 root, part, count = sys.argv[1], sys.argv[2], int(sys.argv[3])
 for i in range(1, count+1):
+    while i == count//2 and not pathlib.Path(root, "../read").exists():
+        time.sleep(0.005)  # until somebody has read in between, however fast this computer is
     def change(state):
         # the note in the part and the one in the manifest always agree
         state["segments"][part]["params"] = {"n": i, "m": i}
@@ -46,18 +48,23 @@ for i in range(1, count+1):
 
 def test_agents_on_different_parts_lose_nothing_and_readers_see_whole_edits(root):
     workers = [python(EDITS, root, part, 25) for part in ("base", "brace", "panel")]
-    reads, seen = 0, set()
+    seen = {}
     while any(w.poll() is None for w in workers):
         state, order = store.snapshot(root)
-        reads += 1
+        edits = 0
         for part in ("base", "brace", "panel"):
             inner = state["segments"][part].get("params", {})
             assert inner.get("n") == inner.get("m") == state["project"]["segments"][part].get("params", {}).get("k")
-        seen.add(order)
+            edits += inner.get("n", 0)
+        assert seen.setdefault(edits, order) == order
+        if edits:
+            (root/"../read").touch()
     assert [(w.returncode, w.stderr.read()) for w in workers] == [(0, "")]*3
     state, _ = store.snapshot(root)
     assert [state["segments"][p]["params"]["n"] for p in ("base", "brace", "panel")] == [25]*3
-    assert len(store.history_ids(root)) == 75 and reads > 5 and len(seen) > 2
+    ids = store.history_ids(root)
+    assert len(ids) == 75 and any(0 < edits < 75 for edits in seen)
+    assert all(order == (ids[edits-1] if edits else "") for edits, order in seen.items())  # never the id of another edit
 
 
 def test_edits_go_on_while_a_build_computes(root, monkeypatch):
