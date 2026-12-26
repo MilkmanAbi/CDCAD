@@ -15,6 +15,8 @@ cdcad render examples/gyroid.json -o gyroid.png       # look at it first, no vie
 
 ![Example recipes rendered by cdcad render](https://raw.githubusercontent.com/MilkmanAbi/CDCAD/main/gallery.png)
 
+**CDCAD isn't trying to be another OpenSCAD, so please don't compare the two.** OpenSCAD is for writing a part as code, and it's great at that. CDCAD is a whole design pipeline: a sketch, photo, scan or existing model goes in, and a checked, printable part comes out, with as much of the work in between automated as possible. The CAD is just one step of it.
+
 ## From a photo or a scan to G-code
 
 Most of the work on a part happens before and after the modelling: getting the thing off a photo or out of a scan, cleaning it up, checking that it is what was asked for, and preparing the print. CDCAD does that part in one go. This takes a photo of a plate lying on a sheet of paper (a rendered one, so that the true sizes are known), straightens it, cuts the plate out without its shadow, turns the outline into exact circles and slots, resizes a hole, adds a boss, checks the result against a written spec, draws it, and slices it:

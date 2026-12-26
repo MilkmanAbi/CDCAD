@@ -8,7 +8,7 @@ import secrets
 import sys
 import time
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 # Millimetres in each unit. Names, aliases and sizes such as "3/8in" are handled in units.py.
 UNITS = {"um": 0.001, "mm": 1.0, "cm": 10.0, "dm": 100.0, "m": 1000.0, "km": 1e6,
          "mil": 0.0254, "in": 25.4, "ft": 304.8, "yd": 914.4, "pt": 25.4/72, "pc": 25.4/6}

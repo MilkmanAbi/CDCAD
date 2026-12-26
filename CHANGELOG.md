@@ -1,4 +1,14 @@
-# Unreleased
+# 0.7.0
+
+CDCAD grows from a modelling tool into a pipeline, from sketch to printed part:
+
+- **In:** drawings, logos, photos (`cutout`, `trace`), 3D scans (`scan`), and STL, 3MF and STEP files without a source (`features`, `adopt`).
+- **Model:** recipes as before, and direct edits to any mesh by its holes, slots, bosses and faces (`modify`, `hollow`, `layers`).
+- **Check:** a written spec with pass, fail or not measured on every line (`check`), walls and cavities (`inside`), and what changed between two versions (`diff`).
+- **Out:** G-code through your installed slicer, read back and checked (`slice`, `gcode`).
+- **Around it:** many commands in one process (`run`), and several agents on one project without getting in each other's way.
+
+It is not meant as a replacement for OpenSCAD or a full CAD program. Modelling is one step here, and the aim is to make the whole way fast.
 
 New:
 

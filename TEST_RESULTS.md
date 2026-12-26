@@ -1,5 +1,11 @@
 # Cross-platform verification
 
+## CDCAD 0.7.0 (local runs, 2026-12-26)
+
+- Windows on ARM64, CPython 3.14: 758 passed. Linux under WSL, with the B-rep kernel: 817 passed. CPython 3.11 under WSL with the oldest supported OpenCV: 759 passed, 61 skipped.
+- Several agents on one project were tested with scripted processes, up to eight at a time, not with real AI agents.
+- Not run locally: macOS (CI covers it), projects on network drives, real phone LiDAR files, E57 files, and an actual print of the G-code.
+
 ## CDCAD 0.6.0 (local runs, 2026-11-30)
 
 - Windows on ARM64, CPython 3.14.10, newest dependencies from PyPI (pip 26.3, numpy 2.5.5, scipy 1.18.1, trimesh 5.2.2, manifold3d 3.5.5, Pillow 13.0.0): 326 passed, 23 skipped. The skips are the 22 B-rep tests, because cadquery-ocp has no Windows ARM64 wheel, and the POSIX file-mode test. `pip check` found no conflicts.
