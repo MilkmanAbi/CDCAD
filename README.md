@@ -5,7 +5,11 @@
 pip install cdcad
 ```
 
-CDCAD is a small command-line tool that changes existing STL files and builds new ones from numbers, formulas, drawings, photos and 3D scans. You describe the part in a JSON file, an SVG, a picture or a bit of Python, and it writes the mesh and tells you whether that mesh is a closed solid. The name is short for CLI-driven CAD.
+Despite the name, CDCAD isn't strictly a CAD tool. It's a command-line utility for making a larger workflow quicker: going from raw data and designs, such as photos, LiDAR scans, DXF drawings or existing STL files, to a finished model, then changing that model as often as you need.
+
+You can use it by hand, but it's designed and optimised for agents. Parts are described in JSON recipes or edited directly, and every command reports back what it did. The focus is on fast iteration more than on raw CAD power.
+
+CDCAD is not comparable to OpenSCAD. OpenSCAD is mature, a proven workhorse with a well-defined use case, whereas CDCAD exists merely to make data processing simpler.
 
 ```sh
 cdcad make box --size 40 25 6 -o block.stl
@@ -14,8 +18,6 @@ cdcad render examples/gyroid.json -o gyroid.png       # look at it first, no vie
 ```
 
 ![Example recipes rendered by cdcad render](https://raw.githubusercontent.com/MilkmanAbi/CDCAD/main/gallery.png)
-
-**CDCAD isn't trying to be another OpenSCAD, so please don't compare the two.** OpenSCAD is for writing a part as code, and it's great at that. CDCAD is a whole design pipeline: a sketch, photo, scan or existing model goes in, and a checked, printable part comes out, with as much of the work in between automated as possible. The CAD is just one step of it.
 
 ## From a photo or a scan to G-code
 
